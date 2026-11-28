@@ -78,3 +78,10 @@ test("o item do pedido chega ao operador e o preço não", () => {
   assert.equal(seen.orderItem, "20");
   assert.deepEqual([seen.unitPrice, seen.supplier, seen.campoNovo], [0, "", undefined]);
 });
+
+test("a política de conteúdo usa as palavras-chave entre aspas", () => {
+  const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+  const csp = config.headers[0].headers.find((header) => header.key === "Content-Security-Policy").value;
+  assert.ok(csp.includes("frame-ancestors 'none'"));
+  assert.doesNotMatch(csp, /(^|\s)(none|self)(;|\s|$)/);
+});
