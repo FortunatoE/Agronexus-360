@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://agronexus-360.vercel.app">Aplicação em produção</a> ·
+  <a href="#novidades--novembro-de-2026">Novidades</a> ·
   <a href="#arquitetura-atual">Arquitetura</a> ·
   <a href="#motor-de-conciliação">Conciliação</a> ·
   <a href="#logística-de-carregamento">Logística</a> ·
@@ -25,6 +26,7 @@
 
 ## Índice
 
+- [Novidades — novembro de 2026](#novidades--novembro-de-2026)
 - [Problema que resolve](#problema-que-resolve)
 - [Diferenciais profissionais](#diferenciais-profissionais)
 - [Capacidades da plataforma](#capacidades-da-plataforma)
@@ -36,8 +38,37 @@
 - [Fechamentos comerciais](#fechamentos-comerciais)
 - [Segurança, perfis e persistência](#segurança-perfis-e-persistência)
 - [Como executar](#como-executar-localmente)
+- [Testes](#testes)
 - [Operação e publicação](#operação-e-publicação)
 - [Roadmap técnico](#roadmap-técnico)
+
+## Novidades — novembro de 2026
+
+### Segurança e dados compartilhados
+
+- Permissões de gravação verificadas no servidor. Operadores recebem os volumes dos fechamentos sem as condições comerciais e não recebem CPF nem telefone de motoristas.
+- Base central gravada por seção, com número de revisão. Quando duas pessoas alteram a mesma seção, a segunda gravação é recusada com aviso; tarefas e auditoria são somadas item a item.
+- Bloqueio temporário após tentativas de login sem sucesso, e encerramento das sessões quando a senha é trocada.
+- Botão **Sair**: envia o que está pendente, encerra a sessão, apaga a cópia local do navegador e desconecta as demais abas.
+- Alterações pendentes também são enviadas quando a aba é escondida ou fechada.
+- Cabeçalhos de segurança na Vercel e SheetJS `0.20.3`.
+
+### Indicadores e regras
+
+- **Execução por grupo de mercadorias** na Visão geral e na Execução, com o peso de cada grupo no volume somado.
+- **Dose** exibida somente para um único material e **impacto de volume** somente para um único grupo.
+- Grupos que diferem apenas em maiúsculas ou espaços passam a ser um só.
+- **Idade da base** em todas as telas: ter dados carregados não significa que estejam atualizados.
+- **A faturar** passa a incluir fechamentos sem pedido e a ratear o saldo entre as fazendas do fechamento.
+
+### Interface
+
+- Endereço próprio para cada tela, com o botão voltar do navegador.
+- Janelas modais fecham com `Esc`, mantêm o foco e o devolvem ao fechar.
+- Cabeçalho fixo nas tabelas de Acompanhamento e Execução.
+- Alertas carregados de 30 em 30, com **Criar tarefa** (o formulário é preenchido e a tarefa só é criada ao confirmar).
+- Erros de gravação visíveis em todas as telas.
+- Correções no menu, no tema escuro e em campos que alargavam a página.
 
 ## Problema que resolve
 
@@ -63,7 +94,7 @@ O objetivo não é apenas exibir indicadores: é deixar explícitas as regras de
 | SAP e Excel aplicados | Integra Planejamento, ZPS007, CN52, ZMM_BATCH, MB52, MB5T, pedidos pendentes, solicitações web e pedidos de compra. |
 | Engenharia de dados | Normaliza nomes, converte apresentações, aplica fallbacks e mantém exceções como dados auditáveis. |
 | Produto operacional | Interface responsiva, filtros, agrupamentos, expansão por detalhe, exportações Excel e ações contextualizadas. |
-| Arquitetura full-stack | Frontend React, APIs serverless, autenticação por sessão, base PostgreSQL central e payload compactado. |
+| Arquitetura full-stack | Frontend React, APIs serverless, autenticação por sessão e base PostgreSQL central gravada em seções compactadas, com controle de revisão. |
 | Governança | Perfis administrativos e operadores por núcleo, histórico de tarefas, premissas e trilha de auditoria. |
 | Autonomia | Projeto pessoal publicado, versionado e evoluído a partir de situações reais de planejamento. |
 
@@ -71,17 +102,18 @@ O objetivo não é apenas exibir indicadores: é deixar explícitas as regras de
 
 | Módulo | Entrega operacional |
 | --- | --- |
-| Visão geral | Prioridades do dia, riscos, pedidos urgentes, execução por subgrupo, cultura e DAE por núcleo; avisa rotas ativas e direciona à logística. |
-| Calendarização | Provisionamento por intervalo de datas com demanda, saldo, trânsito, armazém, apoio entre núcleos e volume solicitado. |
-| Acompanhamento | Visão por princípio ativo, material padrão, material físico e localização; totais, estoque convertido/físico e saldo a faturar por ciclo, núcleo e pedido vinculado. |
-| Execução | Planejado x aplicado, percentual executado, dose planejada x utilizada e impacto da diferença de dose. |
+| Visão geral | Prioridades do dia, riscos, pedidos urgentes, execução por grupo, subgrupo e cultura, DAE por núcleo e idade da base; avisa rotas ativas e direciona à logística. |
+| Calendarização | Calendário de aplicações (anual, mensal e semanal) e provisionamento por data ou por DAP, com demanda, saldo, trânsito, armazém e apoio entre núcleos. |
+| Acompanhamento | Visão por princípio ativo, material padrão, material físico e localização; totais, estoque convertido/físico e saldo a faturar por ciclo, cultura e núcleo. |
+| Execução | Planejado x aplicado e percentual por grupo; dose planejada x utilizada de um material e impacto de volume de um grupo. |
 | Importações | Validação de fontes, metadados, data de arquivo, frescor da base e relatório de itens não conciliados. |
-| Alertas | Repasse em até 30 dias, risco de disponibilidade, variação expressiva de dose e vencimento de estoque. |
+| Alertas | Repasse em até 30 dias, risco de disponibilidade, variação expressiva de dose e vencimento de estoque, com atalho para criar tarefa. |
 | Tarefas | Farol de pedidos, filtros, histórico de ações, vínculo a pedido/material e exportação. |
 | Premissas | Visão tabulada e editável de dimensões, conversões, centros, núcleos, culturas e regras operacionais. |
 | Logística | Reservas por saldo de pedido SAP, veículos, motoristas, rota multi-item, status, solicitação WebAgil, NF, agendamento, receitas, sequência de paradas e documentos `.eml`/Excel. |
-| Fechamentos | Distribuições comercialmente fechadas, calendarização mensal, preço médio hierárquico, forma de pagamento, anotações e vínculo posterior aos pedidos de compra. |
-| Usuários | Login, sessão, administração de contas e recorte de acesso para operadores por núcleo. |
+| Transferências | Solicitação entre fazendas por lote da ZMM_BATCH, etapas fiscal e de receituário, anexos em PDF e exclusão com confirmação. |
+| Fechamentos | Distribuições comercialmente fechadas, por destino ou por fazenda e mês, preço médio hierárquico, forma de pagamento, anotações e vínculo posterior aos pedidos de compra. |
+| Usuários | Login, saída, administração de contas e perfis de administrador ou operador por núcleo. |
 
 ## Arquitetura atual
 
@@ -91,7 +123,7 @@ flowchart TB
     WEB --> UX[Visões e motor de decisão]
     WEB --> IMPORT[Worker de importação XLSX]
     IMPORT --> RULES[Normalização + Dimensões + Conciliação]
-    RULES --> WS[Workspace operacional compartilhado]
+    RULES --> WS[Base operacional em seções com revisão]
     WEB --> API[APIs serverless Vercel]
     API --> AUTH[Autenticação e sessões]
     API --> WS
@@ -105,63 +137,67 @@ flowchart TB
 | Camada | Tecnologias | Responsabilidade |
 | --- | --- | --- |
 | Interface | React 19, TypeScript, Vite/Vinext, Tailwind CSS, Lucide | Navegação, filtros, tabelas, cards, acessibilidade e responsividade. |
-| Processamento de planilhas | SheetJS (`xlsx`) + Web Workers | Leitura de Excel e processamento de importações fora da thread principal. |
-| Regras de domínio | TypeScript em `lib/` | Conciliação de materiais, WBS, núcleo, saldo, trânsito, conversões e provisionamento. |
-| Autenticação | API Vercel + Node `crypto` | Senha com `scrypt` e salt, sessão com token aleatório e cookie `HttpOnly`, `Secure`, `SameSite=Lax`. |
-| Persistência central | Neon Serverless PostgreSQL | Usuários, sessões e workspace operacional compartilhado. |
-| Transporte de workspace | JSON compactado em GZIP/Base64 | Reduz transferência e tempo de inicialização sem perder o conjunto operacional. |
-| Deploy | Vercel | SPA estática e funções serverless para autenticação, usuários, alertas e workspace. |
+| Processamento de planilhas | SheetJS (`xlsx` 0.20.3) + Web Workers | Leitura de Excel e processamento de importações fora da thread principal. |
+| Regras de domínio | TypeScript em `lib/` | Conciliação de materiais, indicadores, saldo a faturar, WBS, núcleo, trânsito, conversões e provisionamento. |
+| Autenticação | API Vercel + Node `crypto` | Senha com `scrypt` e salt, sessão com token aleatório, cookie `HttpOnly`, `Secure`, `SameSite=Lax` e limite de tentativas. |
+| Persistência central | Neon Serverless PostgreSQL | Usuários, sessões, transferências e base operacional compartilhada, com revisão por seção. |
+| Transporte da base | JSON compactado em GZIP/Base64, por seção | Só as seções alteradas são enviadas na gravação. |
+| Deploy | Vercel | SPA estática e funções serverless para autenticação, usuários, alertas, transferências e base operacional. |
 
 ### Estrutura do repositório
 
 ```text
-plataforma/
+Agronexus-360/
 ├── app/
 │   ├── page.tsx                    # Interface, estados, regras de visualização e fluxos
 │   ├── globals.css                 # Tokens, tema e responsividade
 │   └── layout.tsx                  # Metadados e ícone da aplicação
 ├── api/
-│   ├── _core.js                    # PostgreSQL, usuários, sessões e compactação
-│   ├── auth.js                     # Login, sessão atual e logout
+│   ├── _core.js                    # PostgreSQL, usuários, sessões, login e seções da base
+│   ├── auth.js                     # Login, sessão atual e saída
 │   ├── users.js                    # Administração de usuários
-│   ├── workspace.js                # Leitura/gravação do workspace central
+│   ├── workspace.js                # Leitura/gravação da base central com permissões
+│   ├── transfers.js                # Transferências entre fazendas
 │   ├── resolve-map.js              # Resolve links Google Maps para rota utilizável
 │   └── send-alert.js               # Integração de alerta por e-mail quando configurada
-├── components/
-│   └── dimension-upload.tsx        # Importação e edição de dimensões/premissas
+├── components/                      # Fechamentos, transferências e importação de dimensões
 ├── lib/
 │   ├── reconciliation.ts           # WBS, núcleo, saldo, trânsito e reconciliação
 │   ├── material-dimension.ts       # Material padrão, ativo, grupo, subgrupo e fator
-│   └── operational-normalization.ts # Normalização e leitura tolerante de campos
+│   ├── operational-normalization.ts # Normalização e leitura tolerante de campos
+│   ├── execution-indicators.ts     # Execução por grupo e regras de dose e impacto
+│   ├── commercial-allocation.ts    # Saldo a faturar e rateio por fazenda
+│   ├── commercial-closings.ts      # Resolução e visão dos fechamentos
+│   ├── data-freshness.ts           # Idade da base
+│   ├── merchandise-group.ts        # Padronização do grupo de mercadorias
+│   ├── view-routing.ts             # Endereço de cada tela
+│   └── use-dialog-keyboard.ts      # Teclado e foco das janelas modais
 ├── workers/
 │   ├── import-worker.ts            # Parsing de planilhas em segundo plano
-│   └── workspace-codec.worker.ts   # GZIP/Base64 do workspace no navegador
-├── scripts/                         # Diagnósticos, compactação e verificações administrativas
+│   └── workspace-codec.worker.ts   # GZIP/Base64 da base no navegador
+├── tests/                           # Testes de regras e das APIs
+├── scripts/                         # Diagnósticos e verificações administrativas
 ├── public/agronexus-favicon.svg     # Identidade visual do navegador
-├── docs/assets/                     # Diagramas utilizados neste README
+├── docs/                            # Guia de testes e diagramas deste README
 ├── vite.vercel.config.ts            # Build voltado para Vercel
-└── vercel.json                      # Build e fallback da SPA
+└── vercel.json                      # Build, fallback da SPA e cabeçalhos de segurança
 ```
 
-### Workspace compartilhado
+### Base operacional compartilhada
 
-O dado operacional não depende mais apenas do navegador local. A aplicação armazena um workspace central em `agronexus_platform_workspace`, com chave única `operacional`, para que os usuários autorizados trabalhem sobre a mesma base.
-
-O cliente mantém uma cópia leve no IndexedDB somente como apoio de interface. Dados operacionais completos vêm da base central; isso evita duplicar dezenas de megabytes localmente e reduz os travamentos observados nas primeiras cargas.
-
-O formato do payload usa:
+O dado operacional não depende apenas do navegador local. A base central fica em `agronexus_platform_workspace`, dividida em seções (linhas `v2:section:*`), para que os usuários autorizados trabalhem sobre os mesmos dados:
 
 ```text
-PersistedWorkspace
-  ├── datasets             # fontes importadas e respectivas linhas
-  ├── dimensions           # dimensões e fatores de conversão
-  ├── tasks                # tarefas e histórico de ações
-  ├── logistics            # motoristas, veículos e viagens
-  ├── commercialClosings   # distribuições, vínculo de pedido e anotações
-  ├── premises             # parâmetros operacionais
-  ├── emailSettings        # destinatários e regras de alerta
-  └── dashboardSettings    # preferências, como ciclo de DAE
+bundle · datasets · dimensionPremises · imports · importHistory · auditEvents
+premises · tasks · logistics · commercialClosings · emailSettings · dashboardSettings
 ```
+
+- Cada seção tem um número de revisão. A gravação só é aceita quando parte da revisão atual; em caso de conflito, a versão mais recente é carregada e a tela avisa o que precisa ser refeito.
+- `tasks` e `auditEvents` são gravadas item a item. A auditoria só recebe eventos novos, com o autor definido pelo servidor.
+- Na primeira leitura, a base do formato anterior (linha `operacional`) é copiada para as seções em uma única transação. A linha antiga é preservada e **deixa de ser atualizada**.
+- Se uma versão anterior da aplicação gravar na linha antiga depois disso, o administrador vê um aviso. Nada é sobrescrito automaticamente.
+
+O cliente mantém uma cópia sem as planilhas no IndexedDB, como apoio de interface. Ela é apagada quando o usuário sai.
 
 ## Fontes de dados e importação
 
@@ -184,7 +220,7 @@ PersistedWorkspace
 1. Um administrador seleciona as fontes na Central de importações.
 2. O worker identifica cabeçalhos tolerando variantes de acento, abreviação e pontuação.
 3. Os registros são normalizados e conciliados contra as dimensões.
-4. O workspace compactado é persistido na base central e passa a atender os demais usuários.
+4. As seções alteradas são persistidas na base central e passam a atender os demais usuários.
 5. A tela mostra data de arquivo, data de carga e situação de atualização.
 6. Itens sem correspondência viram exceções exportáveis; não se tornam saldo ou planejamento artificial.
 
@@ -278,7 +314,9 @@ O sistema privilegia ausência explícita de conciliação em vez de transformar
 ### Visão geral
 
 - Centro de decisão com riscos, pendências e pedidos urgentes.
-- Execução por grupo e subgrupo, separando Safra e Safrinha.
+- Selo de idade da base em todas as telas, calculado pela fonte operacional mais antiga: até 12 horas, atualizada; até 48 horas, em atenção; acima disso, desatualizada.
+- Execução por grupo de mercadorias, com o peso de cada grupo, porque grupos de grande volume dominam o percentual geral.
+- Execução por subgrupo, separando Safra e Safrinha.
 - Área planejada baseada no Planejamento filtrado por `Classificação = Atividade` e `Atividade = PLANTIO SEM ADUBO`, evitando duplicação de hectares.
 - DAE por núcleo, cultura e data de plantio, respeitando o ciclo configurado.
 - Aviso de rotas em status **Rota ativa**, com atalho direto para Logística.
@@ -298,13 +336,22 @@ O sistema privilegia ausência explícita de conciliação em vez de transformar
 - Expansão progressiva: padrão → material em estoque → localização.
 - Identificação de saldo convertido e saldo físico do material quando há fator de conversão.
 - Armazém em linha própria com descrição de cidade/localização.
-- Coluna **A faturar** calculada pelo saldo do fornecedor (`Saldo Forn`) do pedido de compra vinculado, respeitando ciclo e destino da distribuição.
+- Coluna **A faturar** com o saldo dos fechamentos, respeitando ciclo, cultura e destino. A mesma regra alimenta o saldo comercial do provisionamento por DAP.
+
+| Situação do fechamento | Saldo a faturar |
+| --- | --- |
+| Pedido de compra vinculado e localizado | Saldo do fornecedor (`Saldo Forn`), rateado entre os fechamentos do mesmo pedido. |
+| Sem pedido localizado, com volume faturado informado | Total fechado − volume faturado. |
+| Sem pedido citado e sem volume faturado informado | Volume total fechado. |
+| Pedido citado, não localizado e sem volume faturado | Nenhum saldo é presumido. |
+
+Exceção: se o número de pedido citado existe no SAP, mas o material não corresponde, o fechamento fica fora do saldo, para o mesmo documento não ser somado duas vezes. Quando houver entregas por fazenda, o saldo é rateado na proporção do volume de cada uma. Depois que o pedido SAP for emitido, vincule-o ao fechamento para o saldo acompanhar o pedido. A coluna **A entregar** não soma o volume a faturar.
 
 ### Execução
 
 - Comparação entre volumes planejados e aplicados.
-- Percentual por subgrupo e ciclo.
-- Dose usada ao lado da dose planejada, com impacto absoluto de volume.
+- Percentual por grupo, subgrupo e ciclo.
+- Dose usada ao lado da planejada em cada linha. No resumo, a dose só aparece quando o filtro tem um único material, e o impacto de volume só quando tem um único grupo.
 - Segmentação por cultura, ciclo, grupo e subgrupo.
 
 ### Alertas e tarefas
@@ -314,6 +361,7 @@ O sistema privilegia ausência explícita de conciliação em vez de transformar
 - Detecção de aumento relevante de dose e itens vencidos.
 - Farol de pedidos com base em `DtRemPed`: demanda próxima, possível atraso, atenção e alerta.
 - Registro de ações com material/pedido vinculado, histórico paginado e exportação Excel.
+- Lista de alertas carregada em partes, com **Criar tarefa** a partir de cada alerta.
 
 ## Logística de carregamento
 
@@ -397,6 +445,8 @@ No cadastro, destino e princípio ativo são oferecidos a partir das premissas v
 
 Os vínculos a pedido permanecem propositalmente vazios até que o administrativo relacione a distribuição ao pedido de compra correspondente. A carga é idempotente: identificadores estáveis impedem duplicação em novas aberturas da aplicação.
 
+Um fechamento também pode ser distribuído por fazenda e mês. Essa divisão é usada no calendário de entregas e no saldo a faturar.
+
 ### Perguntas respondidas
 
 - O que já foi fechado para determinado princípio ativo ou produto?
@@ -429,6 +479,10 @@ Assim, a operação visualiza tanto o valor médio agregado da categoria quanto 
 - Senhas não são armazenadas em texto puro: o backend utiliza `scrypt` com salt aleatório.
 - O token de sessão é aleatório, armazenado apenas como hash no banco e expira em 12 horas.
 - O navegador recebe cookie `HttpOnly`, `Secure`, `SameSite=Lax`.
+- Tentativas repetidas sem sucesso bloqueiam temporariamente novos logins, e a resposta não indica se o usuário existe.
+- Trocar a senha encerra as sessões abertas daquele usuário.
+- **Sair** envia as alterações pendentes antes de encerrar a sessão. Se a gravação falhar, o usuário escolhe entre continuar ou sair sem salvar.
+- A Vercel envia cabeçalhos contra incorporação em outros sites e de proteção de conteúdo, definidos em `vercel.json`.
 - Não há credenciais operacionais no repositório.
 
 ### Perfis
@@ -436,17 +490,25 @@ Assim, a operação visualiza tanto o valor médio agregado da categoria quanto 
 | Perfil | Acesso |
 | --- | --- |
 | Administrador | Importações, dimensões, configurações, usuários, logística, fechamentos, edição de premissas e gestão completa. |
-| Operador | Leitura restrita ao núcleo definido para visão geral, alertas, calendarização e execução; acompanhamento permanece disponível de forma ampliada e Logística mostra apenas rotas ativas sem valores ou ações de edição. |
+| Operador | Telas recortadas pelo núcleo definido (o Acompanhamento permanece ampliado) e Logística apenas com rotas ativas. |
+
+O que o **servidor** garante para o operador:
+
+- pode registrar e atualizar tarefas do próprio núcleo, ou sem núcleo, e acrescentar eventos de auditoria; não exclui registros nem grava as demais seções;
+- recebe os fechamentos somente com os dados de volume e vínculo, sem preço, moeda, pagamento, fornecedor, local de entrega, embalagem ou anotações;
+- não recebe CPF nem telefone de motoristas;
+- nas transferências, só solicita a partir do próprio núcleo e vê as que lhe dizem respeito.
+
+O recorte por núcleo das telas é aplicado na interface: as planilhas operacionais chegam a todos os usuários autenticados.
 
 O administrador pode criar, editar e excluir usuários. A aplicação impede remover o próprio usuário logado ou eliminar o último administrador.
 
 ### Persistência e desempenho
 
 - Dados operacionais são persistidos na base central e compartilhados entre usuários autorizados.
-- O payload é compactado antes de ser gravado e descompactado em worker no navegador.
-- A API compacta cargas antigas automaticamente quando identifica o formato anterior.
+- Cada seção é compactada antes de ser gravada e descompactada em worker no navegador.
+- Somente as seções alteradas são enviadas.
 - A tela de carregamento existe para aguardar dados sem bloquear a interface durante parsing, reconciliação e renderização.
-- Tarefas, histórico, motoristas, veículos, reservas de pedido, viagens, status, fechamentos e anotações permanecem no mesmo workspace central.
 
 ## Como executar localmente
 
@@ -464,6 +526,8 @@ cd Agronexus-360
 npm install
 ```
 
+O pacote `xlsx` é instalado a partir do CDN oficial da SheetJS (`cdn.sheetjs.com`), que precisa estar acessível durante a instalação.
+
 ### Variáveis de ambiente
 
 Crie `.env.local` sem incluir dados sensíveis no Git:
@@ -472,7 +536,7 @@ Crie `.env.local` sem incluir dados sensíveis no Git:
 DATABASE_URL=postgresql://...
 ```
 
-`DATABASE_URL` é necessária para login, usuários e workspace central. O schema é criado de forma idempotente pela própria camada de API quando a conexão estiver disponível.
+`DATABASE_URL` é necessária para login, usuários, transferências e base central. O schema é criado de forma idempotente pela própria camada de API quando a conexão estiver disponível. Para desenvolvimento, use um banco de teste, nunca o de produção.
 
 ### Desenvolvimento e validação
 
@@ -492,36 +556,58 @@ npm run build:vercel
 
 ### Checks auxiliares
 
-Os scripts em `scripts/` existem para diagnósticos administrativos e de volume do workspace, por exemplo:
+Os scripts em `scripts/` existem para diagnósticos administrativos, por exemplo:
 
 ```powershell
 node scripts/check-db.mjs
-node scripts/check-workspace-size.mjs
-node scripts/compact-central-workspace.mjs
-node scripts/verify-compact-workspace.mts
 ```
 
-Use-os apenas em ambiente autorizado e com `DATABASE_URL` configurada.
+> **Atenção:** os scripts abaixo foram feitos para o formato anterior, na linha `operacional`, que a aplicação não atualiza mais.
+> - **Não execute `import-commercial-purchases.mjs`**: ele grava na linha antiga. Os dados não aparecem na plataforma e o administrador passa a ver o aviso de gravação por versão antiga.
+> - `compact-central-workspace.mjs` não funciona mais.
+> - `check-workspace-size.mjs`, `measure-compaction.mjs`, `summarize-workspace.mjs` e `verify-compact-workspace.mts` não refletem a base atual.
+
+Use qualquer script apenas em ambiente autorizado e com `DATABASE_URL` configurada.
+
+## Testes
+
+```powershell
+npm test
+```
+
+- Os testes de regras (indicadores, saldo a faturar, idade da base, permissões de campos e rotas) rodam sem banco.
+- Os testes das APIs só rodam com `TEST_DATABASE_URL` apontando para um **banco de teste**, pela conexão direta, sem pooler. Sem essa variável, são pulados.
+
+Veja o guia em [docs/TESTES.md](docs/TESTES.md).
 
 ## Operação e publicação
 
 ### Vercel
 
-A produção usa build Vite dedicado:
+A Vercel publica a produção automaticamente a cada push no `main`. O fluxo recomendado é:
 
-```powershell
-npm run build:vercel
-vercel --prod
-```
+1. Atualizar a cópia local com o `main`.
+2. Criar uma branch, validar com `npm test` e `npm run build:vercel`.
+3. Abrir um pull request. Antes de usar previews, configure para o ambiente Preview uma `DATABASE_URL` de um banco separado.
+4. Fazer o merge no `main` e conferir o deploy.
 
-O arquivo `vercel.json` define `npm run build:vercel`, publica `dist-vercel/` e preserva o fallback de SPA. As APIs em `api/` são detectadas como funções serverless.
+Evite publicar com `vercel --prod` a partir de uma máquina local: uma cópia atrasada remove alterações já publicadas.
 
-Após uma publicação direta pela CLI, valide o domínio principal e os logs:
+O arquivo `vercel.json` define `npm run build:vercel`, publica `dist-vercel/`, preserva o fallback de SPA e aplica os cabeçalhos de segurança. As APIs em `api/` são detectadas como funções serverless.
+
+Depois de uma publicação, valide o domínio principal e os logs:
 
 ```powershell
 vercel inspect https://agronexus-360.vercel.app
+```
+
+```powershell
 vercel logs https://agronexus-360.vercel.app --level error --since 1h
 ```
+
+> **Rollback:** versões anteriores à base em seções leem a linha `operacional`. Voltar a uma delas não mostra o que foi gravado depois. Planeje antes de voltar de versão.
+
+Abas abertas durante uma atualização podem precisar ser recarregadas.
 
 ### Checklist de uma atualização operacional
 
@@ -539,8 +625,10 @@ vercel logs https://agronexus-360.vercel.app --level error --since 1h
 | Horizonte | Evolução | Valor esperado |
 | --- | --- | --- |
 | Curto prazo | Aumentar cobertura de testes do motor de conciliação e contratos de importação. | Mais segurança ao evoluir regras críticas. |
+| Curto prazo | Dividir `app/page.tsx` por módulo e levar as regras para `lib/`. | Manutenção mais simples e regras testáveis. |
+| Curto prazo | Aplicar também no servidor o recorte das planilhas por núcleo. | Cada perfil recebe somente o necessário. |
 | Curto prazo | Versionamento explícito por carga e comparação entre versões. | Auditoria de alterações de saldo, plano e premissas. |
-| Médio prazo | Filas para importação pesada e processamento assíncrono de alertas. | Menor tempo de resposta e maior resiliência. |
+| Médio prazo | Importação processada no servidor, com filas e processamento assíncrono de alertas. | Menor tempo de resposta e maior resiliência. |
 | Médio prazo | Integração de e-mail por domínio validado e agenda de notificações. | Alertas rastreáveis sem depender do cliente de e-mail. |
 | Médio prazo | Integração mais direta com SAP/webAgil. | Menos manipulação manual de arquivos. |
 | Longo prazo | Simulação de cenário de dose, janela, transferência e compra. | Antecipação de risco e decisões de abastecimento mais robustas. |

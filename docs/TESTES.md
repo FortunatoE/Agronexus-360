@@ -4,7 +4,8 @@
 npm test
 ```
 
-- `tests/indicators.test.mjs` roda sempre (indicadores, idade da base e endereços das telas).
+- `tests/indicators.test.mjs` roda sempre (indicadores, saldo a faturar, campos visíveis ao operador, idade da base,
+  endereços das telas e cabeçalhos de segurança).
 - `tests/server.test.mjs` só roda com `TEST_DATABASE_URL` definida. Ele usa uma única sessão com
   `search_path = pg_temp`: cria apenas tabelas temporárias, com dados fictícios, e não enxerga as
   tabelas reais.
