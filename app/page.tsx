@@ -34,6 +34,7 @@ import { base64ToBytes } from "@/lib/workspace-base64";
 import { baseStatus, elapsedLabel, freshnessStatus } from "@/lib/data-freshness";
 import { formatPercent, singleValue, summarizeByGroup } from "@/lib/execution-indicators";
 import { viewFromHash, viewHash } from "@/lib/view-routing";
+import { openClosingBalance, splitByDestination } from "@/lib/commercial-allocation";
 import { useDialogKeyboard } from "@/lib/use-dialog-keyboard";
 import { buildLogisticsEmail, type LogisticsEmailKind, type LogisticsEmailRow } from "@/lib/logistics-email";
 import { indexLogisticsLots, logisticsUnit, matchPendingTransit, pendingSapQuantity, sapIdentifier } from "@/lib/logistics-sap";
@@ -4975,14 +4976,20 @@ export default function Home() {
       // If a SAP document exists but the material/item cannot be linked, do not
       // add a manual balance on top of the same document's SAP balance.
       if (!order && (entry.closing.orderKey && knownOrderKeys.has(entry.closing.orderKey) || ordersByDocument.has(String(entry.closing.orderNumber||"").replace(/[^0-9]/g,"")))) { ambiguous++; continue; }
-      const remaining=order ? Math.max(0,order.balance) : typeof entry.closing.invoicedVolume==="number" && Number.isFinite(entry.closing.invoicedVolume) ? Math.max(0,volume-entry.closing.invoicedVolume) : 0;
-      if (!(remaining>0)) continue;
-      const linked=order ? linkedVolumeByOrder.get(order.key)||0 : 0;
-      const balance=order ? (linked>0?remaining*volume/linked:0) : remaining;
+      const {balance,source}=openClosingBalance({
+        volume,
+        order,
+        linkedVolume: order ? linkedVolumeByOrder.get(order.key)||0 : 0,
+        invoicedVolume: entry.closing.invoicedVolume,
+        hasOrderReference: Boolean(entry.closing.orderKey || String(entry.closing.orderNumber||"").trim()),
+      });
       if (!(balance>0)) continue;
-      const center=entry.closing.destination || order?.center || "";
-      const monitoringNucleus=commercialDestinationNucleus(center,dimensions,farmToNucleus)||center;
-      rows.push({key:"closing:"+entry.closing.id, product:order?.product||entry.physicalProduct, canonicalProduct:entry.standardProduct, balance, center, dueDate:order?.dueDate||"", unit:order?.unit && order.unit!=="—" ? order.unit : entry.closing.unit, source:order?"Fechamento vinculado ao SAP":"Fechamento com faturamento informado",document:order?.orderNumber||entry.closing.orderNumber,plannedKey:entry.plannedKey,monitoringNucleus});
+      const destination=entry.closing.destination || order?.center || "";
+      for (const share of splitByDestination(balance,destination,commercialFarmDeliveries(entry.closing))) {
+        const center=share.center;
+        const monitoringNucleus=commercialDestinationNucleus(center,dimensions,farmToNucleus)||center;
+        rows.push({key:"closing:"+entry.closing.id+":"+center, product:order?.product||entry.physicalProduct, canonicalProduct:entry.standardProduct, balance:share.balance, center, dueDate:order?.dueDate||"", unit:order?.unit && order.unit!=="—" ? order.unit : entry.closing.unit, source,document:order?.orderNumber||entry.closing.orderNumber,plannedKey:entry.plannedKey,monitoringNucleus});
+      }
     }
     return {rows,linkedKeys,ambiguous};
   },[commercialOrderForClosing,commercialOrders,resolvedCommercialClosings,dimensions,farmToNucleus]);

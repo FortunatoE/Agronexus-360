@@ -7,6 +7,7 @@ import { viewFromHash, viewHash } from "../lib/view-routing.ts";
 import { assertDirectConnection } from "./support/temp-neon.mjs";
 import { readFileSync } from "node:fs";
 import { hiddenClosingFields, operatorClosing, operatorClosingFields } from "../api/workspace.js";
+import { openClosingBalance, splitByDestination } from "../lib/commercial-allocation.ts";
 
 test("grupos que só diferem em maiúsculas ou espaços são o mesmo", () => {
   assert.equal(canonicalGroup(" Defensivos "), "DEFENSIVOS");
@@ -84,4 +85,26 @@ test("a política de conteúdo usa as palavras-chave entre aspas", () => {
   const csp = config.headers[0].headers.find((header) => header.key === "Content-Security-Policy").value;
   assert.ok(csp.includes("frame-ancestors 'none'"));
   assert.doesNotMatch(csp, /(^|\s)(none|self)(;|\s|$)/);
+});
+
+test("fechamento sem pedido e sem faturamento informado fica todo a faturar", () => {
+  assert.deepEqual(openClosingBalance({ volume: 30000, linkedVolume: 0, hasOrderReference: false }), { balance: 30000, source: "Fechamento sem pedido vinculado" });
+  // Pedido citado mas não encontrado: não se presume saldo.
+  assert.equal(openClosingBalance({ volume: 500, linkedVolume: 0, hasOrderReference: true }).balance, 0);
+});
+
+test("pedido SAP e faturamento informado continuam valendo como antes", () => {
+  assert.equal(openClosingBalance({ volume: 40, order: { balance: 50 }, linkedVolume: 100, hasOrderReference: true }).balance, 20);
+  assert.equal(openClosingBalance({ volume: 40, order: { balance: 0 }, linkedVolume: 40, hasOrderReference: true }).balance, 0);
+  assert.equal(openClosingBalance({ volume: 100, linkedVolume: 0, invoicedVolume: 30, hasOrderReference: true }).balance, 70);
+  assert.equal(openClosingBalance({ volume: 100, linkedVolume: 0, invoicedVolume: 100, hasOrderReference: false }).balance, 0);
+});
+
+test("saldo é dividido entre as fazendas do fechamento", () => {
+  const farms = [{ farm: "FAV1", volume: 15000 }, { farm: "FBE1", volume: 20235 }, { farm: "FAV1", volume: 5000 }, { farm: "FCD2", volume: 0 }];
+  const shares = splitByDestination(40235, "FAV1", farms);
+  assert.deepEqual(shares.map((item) => [item.center, Math.round(item.balance)]), [["FAV1", 20000], ["FBE1", 20235]]);
+  // Metade já faturada: cada fazenda fica com metade.
+  assert.deepEqual(splitByDestination(20117.5, "", farms).map((item) => item.balance), [10000, 10117.5]);
+  assert.deepEqual(splitByDestination(900, "0714", []), [{ center: "0714", balance: 900 }]);
 });
