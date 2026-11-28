@@ -37,8 +37,19 @@ import { viewFromHash, viewHash } from "@/lib/view-routing";
 import { openClosingBalance, splitByDestination } from "@/lib/commercial-allocation";
 import { useDialogKeyboard } from "@/lib/use-dialog-keyboard";
 import { buildLogisticsEmail, type LogisticsEmailKind, type LogisticsEmailRow } from "@/lib/logistics-email";
-import { indexLogisticsLots, logisticsUnit, matchPendingTransit, pendingSapQuantity, sapIdentifier } from "@/lib/logistics-sap";
-import { sapOrderHeaders, sapUnitHeaders, sapTransitDestinationHeaders } from "@/lib/sap-logistics-fields.mjs";
+import {
+  indexLogisticsLots,
+  logisticsSapLotsForItem,
+  logisticsUnit,
+  matchPendingTransitRows,
+  pendingSapQuantity,
+  sapIdentifier,
+} from "@/lib/logistics-sap";
+import {
+  sapOrderHeaders,
+  sapTransitDestinationHeaders,
+  sapUnitHeaders,
+} from "@/lib/sap-logistics-fields.mjs";
 import { CommercialClosingBalances } from "@/components/commercial-closing-balances";
 import {
   CommercialClosingCalendar,
@@ -153,7 +164,10 @@ type EmailSettings = {
   defaultCopy: string;
   nucleusRecipients: Record<string, string>;
 };
-type DashboardSettings = { daeCycle: "Safra" | "Safrinha" | "Ambos" };
+type DashboardSettings = {
+  daeCycle: "Safra" | "Safrinha" | "Ambos";
+  warehouseDirectDeliveryThreshold: number;
+};
 type AppUser = {
   id: string;
   username: string;
@@ -452,6 +466,28 @@ type CommercialClosingsState = {
   annotations: ClosingAnnotation[];
   closings: CommercialClosing[];
 };
+type CommercialFarmDistributionSuggestion = {
+  area: number;
+  deliveryTargetDate: Date | null;
+  firstUseDate: Date | null;
+  nucleus: string;
+  planned: number;
+  share: number;
+  stock: number;
+  suggestedVolume: number;
+  uncoveredNeed: number;
+};
+type CommercialFarmDistributionGuidance = {
+  allocatedVolume: number;
+  coverageEndDate: Date | null;
+  firstUseDate: Date | null;
+  firstUncoveredDate: Date | null;
+  ready: boolean;
+  remainder: number;
+  rows: CommercialFarmDistributionSuggestion[];
+  totalLiquidNeed: number;
+  totalVolume: number;
+};
 type PersistedWorkspace = {
   bundle: DimensionBundle;
   datasets: Datasets;
@@ -485,6 +521,8 @@ type PendingSignal = {
   id: string;
   dueDate: Date | null;
   daysUntil: number | null;
+  grossQuantity: number;
+  inTransit: number;
   material: string;
   physicalMaterial: string;
   nucleus: string;
@@ -536,7 +574,10 @@ const initialEmailSettings: EmailSettings = {
   defaultCopy: "",
   nucleusRecipients: {},
 };
-const initialDashboardSettings: DashboardSettings = { daeCycle: "Safra" };
+const initialDashboardSettings: DashboardSettings = {
+  daeCycle: "Safra",
+  warehouseDirectDeliveryThreshold: 30,
+};
 const initialLogistics: LogisticsState = {
   addressByLocation: {},
   addressSourceUrlByLocation: {},
@@ -1318,6 +1359,16 @@ function formatMonth(value: string) {
         year: "numeric",
       }).format(new Date(year, month - 1, 1))
     : value;
+}
+function formatPlanningDate(value: Date | null) {
+  return value
+    ? new Intl.DateTimeFormat("pt-BR").format(value)
+    : "—";
+}
+function daysBefore(date: Date, days: number) {
+  const value = new Date(date);
+  value.setDate(value.getDate() - days);
+  return value;
 }
 function closingSupplierKey(supplier: string) {
   return (
@@ -4456,6 +4507,16 @@ export default function Home() {
     [bundle, dimensionPremises],
   );
   const pendingOrders = datasets.pedidos;
+  // A MB5T representa volume já emitido. A mesma conciliação por pedido,
+  // item/material e destino é usada por Logística, Tarefas e indicadores.
+  const transitByPendingRowPhysical = useMemo(
+    () => matchPendingTransitRows(pendingOrders, datasets.transito),
+    [datasets.transito, pendingOrders],
+  );
+  const transitByPendingRow = useMemo(
+    () => matchPendingTransitRows(pendingOrders, datasets.transito, dimensions),
+    [datasets.transito, dimensions, pendingOrders],
+  );
   const plans = useMemo(
     () =>
       datasets.planejamento.filter((row) =>
@@ -4556,6 +4617,7 @@ export default function Home() {
         transitRows: datasets.transito,
         consumptionRows: datasets.consumo,
         pendingRows: pendingOrders,
+        pendingTransitByRow: transitByPendingRow,
         farmToNucleus,
       }),
     [
@@ -4565,6 +4627,7 @@ export default function Home() {
       datasets.transito,
       datasets.consumo,
       pendingOrders,
+      transitByPendingRow,
       farmToNucleus,
     ],
   );
@@ -4589,6 +4652,7 @@ export default function Home() {
                   cycleFor(row, dimensions) === dashboardSettings.daeCycle,
               ),
         pendingRows: pendingOrders,
+        pendingTransitByRow: transitByPendingRow,
         farmToNucleus,
       }),
     [
@@ -4598,6 +4662,7 @@ export default function Home() {
       dimensions,
       farmToNucleus,
       pendingOrders,
+      transitByPendingRow,
       plans,
       stockRows,
     ],
@@ -4775,6 +4840,212 @@ export default function Home() {
     dimensions,
     planningDistribution,
   ]);
+  const commercialFarmDistributionGuidance =
+    useMemo<CommercialFarmDistributionGuidance>(() => {
+      const totalVolume = numberFrom(closingDraft.totalVolume);
+      const unavailable: CommercialFarmDistributionGuidance = {
+        allocatedVolume: 0,
+        coverageEndDate: null,
+        firstUseDate: null,
+        firstUncoveredDate: null,
+        ready: false,
+        remainder: 0,
+        rows: [],
+        totalLiquidNeed: 0,
+        totalVolume,
+      };
+      const product = productFor(
+        { Produto: closingDraft.product },
+        "planning",
+        dimensions,
+      );
+      const culture = normalizeMaterial(closingDraft.culture);
+      if (
+        !closingDraft.product.trim() ||
+        !closingDraft.cycle ||
+        !culture ||
+        totalVolume <= 0
+      )
+        return unavailable;
+
+      type FarmNeed = {
+        area: number;
+        planned: number;
+        stock: number;
+      };
+      type ScheduledNeed = { amount: number; date: Date; nucleus: string };
+      const farms = new Map<string, FarmNeed>();
+      const scheduledNeeds: ScheduledNeed[] = [];
+      const ensureFarm = (nucleus: string) => {
+        const current = farms.get(nucleus) || {
+          area: 0,
+          planned: 0,
+          stock: 0,
+        };
+        farms.set(nucleus, current);
+        return current;
+      };
+
+      plans.forEach((row) => {
+        const plannedProduct = productFor(row, "planning", dimensions);
+        if (
+          plannedProduct.canonicalKey !== product.canonicalKey ||
+          cycleFor(row, dimensions) !== closingDraft.cycle ||
+          normalizeMaterial(cultureFor(row)) !== culture
+        )
+          return;
+        const nucleus = planningNucleusFor(row, dimensions, farmToNucleus);
+        if (!nucleus || nucleus === "Sem núcleo") return;
+        const amount = standardQuantity(row, "planning", plannedProduct, dimensions);
+        if (!amount) return;
+        ensureFarm(nucleus).planned += amount;
+        const scheduledAt = dateFromPlan(
+          readText(
+            row,
+            "DT_Aplicacao",
+            "Data prevista",
+            "Data planejada",
+            "Data aplicação",
+            "Data",
+          ),
+        );
+        if (scheduledAt)
+          scheduledNeeds.push({ amount, date: scheduledAt, nucleus });
+      });
+      if (!farms.size) return unavailable;
+
+      // A área vem exclusivamente das linhas de Plantio sem adubo. Assim ela
+      // não duplica cada operação do planejamento e permanece auditável.
+      plantingAreaRows.forEach((row) => {
+        if (
+          cycleFor(row, dimensions) !== closingDraft.cycle ||
+          normalizeMaterial(cultureFor(row)) !== culture
+        )
+          return;
+        const nucleus = planningNucleusFor(row, dimensions, farmToNucleus);
+        const farm = farms.get(nucleus);
+        if (farm) farm.area += planningArea(row);
+      });
+
+      // Apenas saldo físico de fazenda reduz a necessidade da fazenda. O
+      // armazém continua disponível como estoque central, sem mascarar o
+      // volume que precisa ser direcionado a cada núcleo.
+      stockRows.forEach((row) => {
+        const stockProduct = productFor(row, "stock", dimensions);
+        if (stockProduct.canonicalKey !== product.canonicalKey) return;
+        const nucleus = stockNucleusFor(row, dimensions, farmToNucleus);
+        const location = stockLocationFor(row, nucleus);
+        if (location.type !== "Fazenda") return;
+        const farm = farms.get(nucleus);
+        if (farm)
+          farm.stock += standardAmount(
+            quantityFor(row, "stock"),
+            stockProduct,
+            dimensions,
+          );
+      });
+
+      const needsByFarm = new Map<string, ScheduledNeed[]>();
+      scheduledNeeds.forEach((need) => {
+        const values = needsByFarm.get(need.nucleus) || [];
+        values.push(need);
+        needsByFarm.set(need.nucleus, values);
+      });
+      const firstUseByFarm = new Map<string, Date | null>();
+      needsByFarm.forEach((needs, nucleus) => {
+        let remainingStock = farms.get(nucleus)?.stock || 0;
+        const firstUse = needs
+          .sort((left, right) => left.date.getTime() - right.date.getTime())
+          .find((need) => {
+            if (remainingStock >= need.amount) {
+              remainingStock -= need.amount;
+              return false;
+            }
+            return true;
+          });
+        firstUseByFarm.set(nucleus, firstUse?.date || null);
+      });
+
+      const totalLiquidNeed = [...farms.values()].reduce(
+        (sum, farm) => sum + Math.max(0, farm.planned - farm.stock),
+        0,
+      );
+      const allocatedVolume = Math.min(totalVolume, totalLiquidNeed);
+      const rows = [...farms.entries()]
+        .map(([nucleus, farm]) => {
+          const uncoveredNeed = Math.max(0, farm.planned - farm.stock);
+          const share = totalLiquidNeed ? uncoveredNeed / totalLiquidNeed : 0;
+          const firstUseDate = firstUseByFarm.get(nucleus) || null;
+          return {
+            area: farm.area,
+            deliveryTargetDate: firstUseDate
+              ? daysBefore(firstUseDate, 30)
+              : null,
+            firstUseDate,
+            nucleus,
+            planned: farm.planned,
+            share,
+            stock: farm.stock,
+            suggestedVolume: allocatedVolume * share,
+            uncoveredNeed,
+          };
+        })
+        .filter((row) => row.uncoveredNeed > 0)
+        .sort(
+          (left, right) =>
+            (left.deliveryTargetDate?.getTime() ?? Number.MAX_SAFE_INTEGER) -
+              (right.deliveryTargetDate?.getTime() ?? Number.MAX_SAFE_INTEGER) ||
+            left.nucleus.localeCompare(right.nucleus),
+        );
+
+      const stockRemainingByFarm = new Map(
+        [...farms.entries()].map(([nucleus, farm]) => [nucleus, farm.stock]),
+      );
+      let remainingVolume = totalVolume;
+      let coverageEndDate: Date | null = null;
+      let firstUseDate: Date | null = null;
+      let firstUncoveredDate: Date | null = null;
+      [...scheduledNeeds]
+        .sort((left, right) => left.date.getTime() - right.date.getTime())
+        .forEach((need) => {
+          const availableFarmStock = stockRemainingByFarm.get(need.nucleus) || 0;
+          const netNeed = Math.max(0, need.amount - availableFarmStock);
+          stockRemainingByFarm.set(
+            need.nucleus,
+            Math.max(0, availableFarmStock - need.amount),
+          );
+          if (!netNeed) return;
+          if (!firstUseDate) firstUseDate = need.date;
+          if (remainingVolume >= netNeed) {
+            remainingVolume -= netNeed;
+            coverageEndDate = need.date;
+          } else if (!firstUncoveredDate) {
+            firstUncoveredDate = need.date;
+          }
+        });
+
+      return {
+        allocatedVolume,
+        coverageEndDate,
+        firstUseDate,
+        firstUncoveredDate,
+        ready: true,
+        remainder: Math.max(0, totalVolume - allocatedVolume),
+        rows,
+        totalLiquidNeed,
+        totalVolume,
+      };
+    }, [
+      closingDraft.culture,
+      closingDraft.cycle,
+      closingDraft.product,
+      closingDraft.totalVolume,
+      dimensions,
+      farmToNucleus,
+      plantingAreaRows,
+      plans,
+      stockRows,
+    ]);
   const commercialCoverageByPlanningKey = useMemo(() => {
     const planningKeysByMaterial = new Map<string, string[]>();
     planningDistribution.forEach((schedule, key) => {
@@ -5255,6 +5526,13 @@ export default function Home() {
           ["Janelas de demanda", premises.horizon],
           ["Status excluído", premises.excludedStatus],
           ["Ciclo exibido na visão DAE", dashboardSettings.daeCycle],
+          [
+            "Limite para sugerir entrega direta no armazém",
+            formatCurrency(
+              dashboardSettings.warehouseDirectDeliveryThreshold,
+              "BRL",
+            ),
+          ],
         ],
       },
       {
@@ -5318,7 +5596,7 @@ export default function Home() {
           }),
       },
     ];
-  }, [dashboardSettings.daeCycle, dimensions, premises]);
+  }, [dashboardSettings, dimensions, premises]);
   const selectedPremiseSection =
     premiseSections.find((section) => section.id === premiseSection) ||
     premiseSections[0];
@@ -5539,6 +5817,7 @@ export default function Home() {
         matchesScope(row, "consumption"),
       ),
       pendingRows: pendingOrders,
+      pendingTransitByRow: transitByPendingRow,
       farmToNucleus,
     });
   }, [
@@ -5551,6 +5830,7 @@ export default function Home() {
     farmToNucleus,
     groupFilter,
     pendingOrders,
+    transitByPendingRow,
     plans,
     subgroupFilter,
   ]);
@@ -6039,6 +6319,7 @@ export default function Home() {
       transitRows: datasets.transito,
       consumptionRows: datasets.consumo.filter(matchesScope),
       pendingRows: pendingOrders,
+      pendingTransitByRow: transitByPendingRow,
       farmToNucleus,
     });
     const demands: DemandRow[] = windowLedger
@@ -6115,6 +6396,7 @@ export default function Home() {
     datasets.transito,
     datasets.consumo,
     pendingOrders,
+    transitByPendingRow,
     farmToNucleus,
     isOperator,
     operatorNucleus,
@@ -6181,6 +6463,13 @@ export default function Home() {
               "Solicitacao",
             ) || "Pedido pendente";
           const signal = pendingSignalStatus(daysUntil);
+          const grossQuantity = standardQuantity(
+            row,
+            "pending",
+            product,
+            dimensions,
+          );
+          const inTransit = transitByPendingRow.get(row) || 0;
           return {
             // Mantém o vínculo das tarefas já registradas para datas ISO antes interpretadas em UTC.
             id:
@@ -6197,18 +6486,21 @@ export default function Home() {
             material: product.canonicalName,
             physicalMaterial: product.rawName,
             nucleus,
-            quantity: standardQuantity(row, "pending", product, dimensions),
+            grossQuantity,
+            inTransit,
+            quantity: Math.max(0, grossQuantity - inTransit),
             reference,
             row,
             ...signal,
           };
         })
+        .filter((signal) => signal.quantity > 0.000001)
         .sort(
           (left, right) =>
             (left.daysUntil ?? Number.MAX_SAFE_INTEGER) -
             (right.daysUntil ?? Number.MAX_SAFE_INTEGER),
         ),
-    [clock, dimensions, farmToNucleus, pendingOrders],
+    [clock, dimensions, farmToNucleus, pendingOrders, transitByPendingRow],
   );
 
   const webAgilRequests = useMemo<LogisticsRequest[]>(() => {
@@ -6452,10 +6744,6 @@ export default function Home() {
     });
     return values;
   }, [dashboardSettings.daeCycle, dimensions, farmToNucleus, pendingSignals, plans]);
-  const transitByPendingRow = useMemo(
-    () => matchPendingTransit(pendingSignals, datasets.transito),
-    [datasets.transito, pendingSignals],
-  );
   const logisticsRequests = useMemo<LogisticsRequest[]>(() => {
     const values = new Map<
       string,
@@ -6498,7 +6786,7 @@ export default function Home() {
           "Codigo material",
         ),
         quantity: pendingSapQuantity(signal.row),
-        inTransit: transitByPendingRow.get(signal.row) || 0,
+        inTransit: transitByPendingRowPhysical.get(signal.row) || 0,
         standardProduct: signal.material,
         unit: readText(signal.row, ...sapUnitHeaders) || "UN",
         planningDate: planning?.planningDate
@@ -6521,7 +6809,7 @@ export default function Home() {
           numeric: true,
         }),
     );
-  }, [dashboardSettings.daeCycle, dimensions, logisticsPlanningContext, pendingSignals, transitByPendingRow]);
+  }, [dashboardSettings.daeCycle, dimensions, logisticsPlanningContext, pendingSignals, transitByPendingRowPhysical]);
   const logisticsProductOptions = useMemo(
     () =>
       [
@@ -7391,6 +7679,7 @@ export default function Home() {
       transitRows: datasets.transito,
       consumptionRows: datasets.consumo,
       pendingRows: pendingOrders,
+      pendingTransitByRow: transitByPendingRow,
       farmToNucleus,
     });
     const demands: DemandRow[] = windowLedger
@@ -7442,6 +7731,7 @@ export default function Home() {
     dimensions,
     farmToNucleus,
     pendingOrders,
+    transitByPendingRow,
     plans,
     stockRows,
   ]);
@@ -10004,7 +10294,9 @@ export default function Home() {
       Pedido: signal.reference,
       Material: signal.material,
       Núcleo: signal.nucleus,
-      "Volume solicitado": signal.quantity,
+      "Volume original do pedido": signal.grossQuantity,
+      "Emitido em trânsito (MB5T)": signal.inTransit,
+      "Pendente líquido": signal.quantity,
     }));
     const history = tasks.flatMap((task) =>
       task.actions.map((action) => {
@@ -10074,7 +10366,9 @@ export default function Home() {
         Previsão: signal.dueDate
           ? new Intl.DateTimeFormat("pt-BR").format(signal.dueDate)
           : "Sem data",
-        "Volume solicitado": signal.quantity,
+        "Volume original do pedido": signal.grossQuantity,
+        "Emitido em trânsito (MB5T)": signal.inTransit,
+        "Pendente líquido": signal.quantity,
       }));
     const warehouseRows = warehouseStockRelations.map((row) => ({
       "Princípio ativo": row.active,
@@ -10495,21 +10789,11 @@ export default function Home() {
           <Card
             label="Pedidos pendentes"
             value={formatNumber(
-              pendingOrders.reduce(
-                (sum, row) =>
-                  sum +
-                  standardQuantity(
-                    row,
-                    "pending",
-                    productFor(row, "pending", dimensions),
-                    dimensions,
-                  ),
-                0,
-              ),
+              pendingSignals.reduce((sum, signal) => sum + signal.quantity, 0),
             )}
             note={
-              pendingOrders.length
-                ? String(pendingOrders.length) + " linhas de pedido"
+              pendingSignals.length
+                ? String(pendingSignals.length) + " linhas líquidas (MB5T descontada)"
                 : "Importe na guia Importações"
             }
           />
@@ -11595,7 +11879,8 @@ export default function Home() {
             <h2 className="font-semibold">Farol de pedidos pendentes</h2>
             <p className="mt-1 text-sm text-slate-500">
               A data DtRemPed indica a previsão de utilização na fazenda e
-              orienta a prioridade da equipe responsável.
+              orienta a prioridade da equipe responsável. Volumes emitidos na
+              MB5T são descontados da pendência.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -11778,7 +12063,9 @@ export default function Home() {
             "Pedido",
             "Material",
             "Núcleo",
-            "Volume solicitado",
+            "Volume original",
+            "Em trânsito (MB5T)",
+            "Pendente líquido",
           ]}
           rows={filteredPendingSignals.map((signal) => [
             <span
@@ -11796,6 +12083,8 @@ export default function Home() {
             signal.reference,
             signal.material,
             signal.nucleus,
+            formatNumber(signal.grossQuantity),
+            formatNumber(signal.inTransit),
             formatNumber(signal.quantity),
           ])}
         />
@@ -12594,6 +12883,223 @@ export default function Home() {
                       {copyLabel(savedClosing.id)}
                     </button>
                   )}
+                </div>
+                <div className="mt-5 border-t border-slate-100 pt-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h4 className="font-semibold">
+                        Sugestão operacional por fazenda
+                      </h4>
+                      <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500">
+                        O rateio usa a necessidade líquida de cada núcleo
+                        (planejado menos o estoque físico na fazenda). A área
+                        de plantio sem adubo é exibida para validar a
+                        proporcionalidade da demanda.
+                      </p>
+                    </div>
+                    {closingDraft.currency === "BRL" &&
+                    numberFrom(closingDraft.unitPrice) >
+                      dashboardSettings.warehouseDirectDeliveryThreshold ? (
+                      <div className="max-w-sm rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
+                        <strong className="block">
+                          Sugestão: entrega direta no armazém
+                        </strong>
+                        <span className="mt-1 block">
+                          {formatCurrency(
+                            numberFrom(closingDraft.unitPrice),
+                            "BRL",
+                          )}{" "}
+                          por unidade ultrapassa o limite de{" "}
+                          {formatCurrency(
+                            dashboardSettings.warehouseDirectDeliveryThreshold,
+                            "BRL",
+                          )}.
+                        </span>
+                        <button
+                          className="mt-2 rounded-lg border border-amber-500 bg-white px-2.5 py-1.5 font-bold text-amber-900"
+                          onClick={() =>
+                            setClosingDraft((current) => ({
+                              ...current,
+                              deliveryLocation: "Armazém",
+                            }))
+                          }
+                          type="button"
+                        >
+                          Usar armazém como local de entrega
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                  {!commercialFarmDistributionGuidance.ready ? (
+                    <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-500">
+                      Informe produto, cultura e volume total para calcular a
+                      cobertura e o rateio entre as fazendas.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        <div className="rounded-xl border border-sky-200 bg-sky-50 p-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-sky-800">
+                            Primeiro uso do volume novo
+                          </p>
+                          <p className="mt-1 text-lg font-bold text-sky-950">
+                            {formatPlanningDate(
+                              commercialFarmDistributionGuidance.firstUseDate,
+                            )}
+                          </p>
+                          <p className="text-xs text-sky-900">
+                            data prevista em que o estoque local deixa de
+                            atender a aplicação.
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-amber-800">
+                            Programar entrega até (D-30)
+                          </p>
+                          <p className="mt-1 text-lg font-bold text-amber-950">
+                            {commercialFarmDistributionGuidance.firstUseDate
+                              ? formatPlanningDate(
+                                  daysBefore(
+                                    commercialFarmDistributionGuidance.firstUseDate,
+                                    30,
+                                  ),
+                                )
+                              : "Sem necessidade prevista"}
+                          </p>
+                          <p className="text-xs text-amber-900">
+                            antecedência de trinta dias em relação ao primeiro
+                            uso.
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-800">
+                            Cobertura estimada
+                          </p>
+                          <p className="mt-1 text-lg font-bold text-emerald-950">
+                            {commercialFarmDistributionGuidance.coverageEndDate ? (
+                              <>
+                                Até{" "}
+                                {formatPlanningDate(
+                                  commercialFarmDistributionGuidance.coverageEndDate,
+                                )}
+                              </>
+                            ) : (
+                              "Sem cobertura datada"
+                            )}
+                          </p>
+                          <p className="text-xs text-emerald-900">
+                            {commercialFarmDistributionGuidance.firstUncoveredDate ? (
+                              <>
+                                A necessidade volta a ficar descoberta em{" "}
+                                {formatPlanningDate(
+                                  commercialFarmDistributionGuidance.firstUncoveredDate,
+                                )}
+                                .
+                              </>
+                            ) : (
+                              "O volume cobre toda a necessidade programada com data."
+                            )}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                            Saldo não alocado
+                          </p>
+                          <p className="mt-1 text-lg font-bold text-slate-950">
+                            {formatNumber(
+                              commercialFarmDistributionGuidance.remainder,
+                            )}{" "}
+                            {closingDraft.unit || "UN"}
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            excedente sobre a necessidade líquida; pode compor
+                            estoque de segurança no armazém.
+                          </p>
+                        </div>
+                      </div>
+                      {commercialFarmDistributionGuidance.rows.length ? (
+                        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+                          <table className="w-full min-w-[980px] text-left text-sm">
+                            <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                              <tr>
+                                {[
+                                  "Fazenda / núcleo",
+                                  "Área plantada",
+                                  "Planejado",
+                                  "Estoque fazenda",
+                                  "Necessidade líquida",
+                                  "Rateio",
+                                  "Volume sugerido",
+                                  "Primeiro uso",
+                                  "D-30",
+                                ].map((head) => (
+                                  <th
+                                    className="whitespace-nowrap px-3 py-2.5 font-semibold"
+                                    key={head}
+                                    scope="col"
+                                  >
+                                    {head}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {commercialFarmDistributionGuidance.rows.map(
+                                (row) => (
+                                  <tr key={row.nucleus}>
+                                    <th
+                                      className="px-3 py-3 font-bold text-slate-900"
+                                      scope="row"
+                                    >
+                                      {row.nucleus}
+                                    </th>
+                                    <td className="px-3 py-3">
+                                      {formatNumber(row.area)} ha
+                                    </td>
+                                    <td className="px-3 py-3">
+                                      {formatNumber(row.planned)}{" "}
+                                      {closingDraft.unit || "UN"}
+                                    </td>
+                                    <td className="px-3 py-3 text-emerald-700">
+                                      {formatNumber(row.stock)}{" "}
+                                      {closingDraft.unit || "UN"}
+                                    </td>
+                                    <td className="px-3 py-3 font-semibold">
+                                      {formatNumber(row.uncoveredNeed)}{" "}
+                                      {closingDraft.unit || "UN"}
+                                    </td>
+                                    <td className="px-3 py-3">
+                                      {percentageText(
+                                        row.suggestedVolume,
+                                        commercialFarmDistributionGuidance.allocatedVolume,
+                                      )}
+                                    </td>
+                                    <td className="px-3 py-3 font-bold text-emerald-800">
+                                      {formatNumber(row.suggestedVolume)}{" "}
+                                      {closingDraft.unit || "UN"}
+                                    </td>
+                                    <td className="px-3 py-3">
+                                      {formatPlanningDate(row.firstUseDate)}
+                                    </td>
+                                    <td className="px-3 py-3 font-semibold text-amber-800">
+                                      {formatPlanningDate(row.deliveryTargetDate)}
+                                    </td>
+                                  </tr>
+                                ),
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <p className="mt-4 rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-600">
+                          O estoque das fazendas já cobre a necessidade do
+                          produto para o ciclo e a cultura selecionados.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+                <div className="mt-5 flex justify-end">
                   <button
                     className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white"
                     onClick={saveCommercialClosing}
@@ -13030,6 +13536,16 @@ export default function Home() {
         : [];
     const selectedFiscalCandidate = invoiceFiscalCandidates.find(
       (candidate) => candidate.key === fiscalLinkDraft.lineKey,
+    );
+    const fiscalSapLotOptions = selectedFiscalCandidate
+      ? logisticsSapLotsForItem(
+          datasets.estoque,
+          selectedFiscalCandidate.line,
+          selectedFiscalCandidate.item,
+        )
+      : [];
+    const fiscalLotIsFromBatch = fiscalSapLotOptions.some(
+      (option) => option.lot === fiscalLinkDraft.sapLot,
     );
     const invoiceFiscalAllocations =
       invoiceTrip && invoiceFiscalBatch
@@ -15175,15 +15691,56 @@ export default function Home() {
                       />
                     </label>
                     <label className="grid gap-1 text-sm font-semibold text-amber-950">
-                      Lote SAP
-                      <input
+                      Lote SAP · ZMM_BATCH
+                      <select
                         className="rounded-xl border border-amber-200 bg-white px-3 py-2.5 font-normal"
                         disabled={!selectedFiscalCandidate}
-                        onChange={(event) => setFiscalLinkDraft((current) => ({ ...current, sapLot: event.target.value }))}
-                        placeholder="Informe se não houver correspondência"
-                        value={fiscalLinkDraft.sapLot}
-                      />
+                        onChange={(event) =>
+                          setFiscalLinkDraft((current) => ({
+                            ...current,
+                            sapLot:
+                              event.target.value === "__manual__"
+                                ? ""
+                                : event.target.value,
+                          }))
+                        }
+                        value={fiscalLotIsFromBatch ? fiscalLinkDraft.sapLot : "__manual__"}
+                      >
+                        <option value="__manual__">
+                          {fiscalSapLotOptions.length
+                            ? "Informar lote manualmente (exceção)"
+                            : "Nenhum lote disponível na ZMM_BATCH"}
+                        </option>
+                        {fiscalSapLotOptions.map((option) => (
+                          <option key={option.lot} value={option.lot}>
+                            {option.lot} · saldo {formatNumber(option.available)} · {option.locations.join(" / ")}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-xs font-normal text-amber-800">
+                        {fiscalSapLotOptions.length
+                          ? `${fiscalSapLotOptions.length} lote(s) com saldo para o material selecionado.`
+                          : selectedFiscalCandidate
+                            ? "A ZMM_BATCH não retornou lote com saldo para este material; informe somente se houver correspondência externa."
+                            : "Selecione primeiro a linha WebAgil e o item da viagem."}
+                      </span>
                     </label>
+                    {!fiscalLotIsFromBatch && selectedFiscalCandidate ? (
+                      <label className="grid gap-1 text-sm font-semibold text-amber-950 xl:col-span-2">
+                        Lote SAP manual (exceção)
+                        <input
+                          className="rounded-xl border border-amber-200 bg-white px-3 py-2.5 font-normal"
+                          onChange={(event) =>
+                            setFiscalLinkDraft((current) => ({
+                              ...current,
+                              sapLot: event.target.value,
+                            }))
+                          }
+                          placeholder="Informe se não houver correspondência na ZMM_BATCH"
+                          value={fiscalLinkDraft.sapLot}
+                        />
+                      </label>
+                    ) : null}
                     <label className="grid gap-1 text-sm font-semibold text-amber-950">
                       NF ou retorno físico
                     <input
@@ -17031,7 +17588,9 @@ export default function Home() {
               "Pedido",
               "Material",
               "Núcleo",
-              "Volume solicitado",
+              "Volume original",
+              "Em trânsito (MB5T)",
+              "Pendente líquido",
             ]}
             rows={filteredPendingSignals.map((signal) => [
               <span
@@ -17049,6 +17608,8 @@ export default function Home() {
               signal.reference,
               signal.material,
               signal.nucleus,
+              formatNumber(signal.grossQuantity),
+              formatNumber(signal.inTransit),
               formatNumber(signal.quantity),
             ])}
           />
@@ -17141,10 +17702,11 @@ export default function Home() {
                 <select
                   className="rounded-xl border border-emerald-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-800"
                   onChange={(event) =>
-                    setDashboardSettings({
+                    setDashboardSettings((current) => ({
+                      ...current,
                       daeCycle: event.target
                         .value as DashboardSettings["daeCycle"],
-                    })
+                    }))
                   }
                   value={dashboardSettings.daeCycle}
                 >
@@ -17156,6 +17718,28 @@ export default function Home() {
               <p className="mt-2 text-xs text-emerald-900">
                 A visão geral mostrará a idade desde o plantio por núcleo apenas
                 para o ciclo escolhido.
+              </p>
+              <label className="mt-4 grid gap-1.5 text-sm font-semibold text-emerald-950">
+                Valor unitário para sugerir entrega no armazém (BRL)
+                <input
+                  className="rounded-xl border border-emerald-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-800"
+                  inputMode="decimal"
+                  min="0"
+                  onChange={(event) =>
+                    setDashboardSettings((current) => ({
+                      ...current,
+                      warehouseDirectDeliveryThreshold: Math.max(
+                        0,
+                        numberFrom(event.target.value),
+                      ),
+                    }))
+                  }
+                  value={dashboardSettings.warehouseDirectDeliveryThreshold}
+                />
+              </label>
+              <p className="mt-2 text-xs text-emerald-900">
+                Acima deste valor, a distribuição comercial recomenda entrega
+                direta no armazém para reduzir o risco operacional.
               </p>
             </div>
             <div>

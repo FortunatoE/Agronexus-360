@@ -61,6 +61,7 @@ export type ReconciliationInput = {
   bundle: DimensionBundle;
   consumptionRows: OperationalRow[];
   farmToNucleus: Record<string, string>;
+  pendingTransitByRow?: ReadonlyMap<OperationalRow, number>;
   pendingRows?: OperationalRow[];
   planningRows: OperationalRow[];
   stockRows: OperationalRow[];
@@ -506,6 +507,7 @@ export function buildReconciliation({
   bundle,
   consumptionRows,
   farmToNucleus,
+  pendingTransitByRow = new Map<OperationalRow, number>(),
   pendingRows = [],
   planningRows,
   stockRows,
@@ -591,8 +593,15 @@ export function buildReconciliation({
   pendingRows.forEach((row) => {
     const product = productFor(row, "pending", bundle);
     if (product.rawName === "Sem descrição") return;
+    const amount = Math.max(
+      0,
+      standardQuantity(row, "pending", product, bundle) -
+        (pendingTransitByRow.get(row) || 0),
+    );
+    // Pedido integralmente emitido na MB5T não permanece como pendência.
+    if (amount <= 0) return;
     const target = ensure(product, nucleusFor(row, bundle, farmToNucleus));
-    target.pendingOrder += standardQuantity(row, "pending", product, bundle);
+    target.pendingOrder += amount;
     target.plannedMaterials.add(product.rawName);
   });
 
