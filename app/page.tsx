@@ -31,6 +31,10 @@ import {
   transitNotificationHeaders,
 } from "@/lib/task-notification";
 import { base64ToBytes } from "@/lib/workspace-base64";
+import { baseStatus, elapsedLabel, freshnessStatus } from "@/lib/data-freshness";
+import { formatPercent, singleValue, summarizeByGroup } from "@/lib/execution-indicators";
+import { viewFromHash, viewHash } from "@/lib/view-routing";
+import { useDialogKeyboard } from "@/lib/use-dialog-keyboard";
 import { buildLogisticsEmail, type LogisticsEmailKind, type LogisticsEmailRow } from "@/lib/logistics-email";
 import { indexLogisticsLots, logisticsUnit, matchPendingTransit, pendingSapQuantity, sapIdentifier } from "@/lib/logistics-sap";
 import { sapOrderHeaders, sapUnitHeaders, sapTransitDestinationHeaders } from "@/lib/sap-logistics-fields.mjs";
@@ -78,6 +82,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   BarChart3,
+  ArrowLeftRight,
   Bell,
   CalendarDays,
   CheckCircle2,
@@ -86,12 +91,12 @@ import {
   Download,
   FileUp,
   LayoutDashboard,
+  LogOut,
   Moon,
   PackageSearch,
   Menu,
   Search,
   Settings,
-  ShieldCheck,
   SlidersHorizontal,
   Sprout,
   Sun,
@@ -506,6 +511,7 @@ type OperationalAlert = {
 
 const workspaceDatabase = "agronexus-360";
 const workspaceStore = "workspace";
+const logoutSignalKey = "agronexus-logout";
 const workspaceRecord = "current";
 const emptyDatasets: Datasets = {
   planejamento: [],
@@ -1170,6 +1176,13 @@ const sourceConfig: Array<{
     header: 1,
   },
 ];
+const alertPageSize = 30;
+const statusToneClasses = {
+  amber: "border-amber-200 bg-amber-50 text-amber-900",
+  emerald: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  rose: "border-rose-300 bg-rose-50 text-rose-800",
+  slate: "border-slate-200 bg-slate-50 text-slate-700",
+} as const;
 const nav = [
   ["Visão geral", LayoutDashboard],
   ["Calendarização", CalendarDays],
@@ -1177,7 +1190,7 @@ const nav = [
   ["Execução", PackageSearch],
   ["Importações", FileUp],
   ["Logística", Truck],
-  ["Transferências", Truck],
+  ["Transferências", ArrowLeftRight],
   ["Fechamentos", BarChart3],
   ["Alertas", Bell],
   ["Tarefas", ClipboardCheck],
@@ -1278,7 +1291,7 @@ function rawPercent(value: number, total: number) {
   return total ? (value * 100) / total : 0;
 }
 function percentageText(value: number, total: number) {
-  return total > 0 ? rawPercent(value, total).toFixed(1) + "%" : "n.a.";
+  return formatPercent(total > 0 ? rawPercent(value, total) : null);
 }
 function signedNumber(value: number | null) {
   return value === null ? "n.a." : (value > 0 ? "+" : "") + formatNumber(value);
@@ -1320,24 +1333,6 @@ function formatDateTime(value?: string) {
         dateStyle: "short",
         timeStyle: "short",
       }).format(date);
-}
-function elapsedLabel(value?: string, now = Date.now()) {
-  if (!value) return "Aguardando importação";
-  const hours = Math.max(
-    0,
-    Math.floor((now - new Date(value).getTime()) / 3_600_000),
-  );
-  const days = Math.floor(hours / 24);
-  return days
-    ? `há ${days} dia${days === 1 ? "" : "s"} e ${hours % 24} hora${hours % 24 === 1 ? "" : "s"}`
-    : `há ${hours} hora${hours === 1 ? "" : "s"}`;
-}
-function freshnessStatus(value?: string, now = Date.now()) {
-  if (!value) return { label: "Aguardando dados", tone: "slate" as const };
-  const hours = Math.max(0, (now - new Date(value).getTime()) / 3_600_000);
-  if (hours <= 12) return { label: "OK", tone: "emerald" as const };
-  if (hours <= 48) return { label: "Em atenção", tone: "amber" as const };
-  return { label: "Necessita atualizar", tone: "rose" as const };
 }
 function startOfDay(value: Date) {
   return new Date(value.getFullYear(), value.getMonth(), value.getDate());
@@ -1427,6 +1422,16 @@ async function loadWorkspace() {
       resolve((request.result as PersistedWorkspace | undefined) || null);
   }).finally(() => database.close());
 }
+// A cópia local guarda fechamentos, motoristas e configurações. Ao sair, ela é
+// apagada para não ficar disponível no computador.
+function deleteLocalWorkspace() {
+  return new Promise<void>((resolve) => {
+    const request = window.indexedDB.deleteDatabase(workspaceDatabase);
+    request.onsuccess = () => resolve();
+    request.onerror = () => resolve();
+    request.onblocked = () => resolve();
+  });
+}
 async function saveWorkspace(workspace: PersistedWorkspace) {
   const database = await openWorkspaceDatabase();
   return new Promise<void>((resolve, reject) => {
@@ -1483,7 +1488,7 @@ function workspaceCodec<T>(action: "decode" | "encode", value: unknown) {
     worker.postMessage({ action, id, value });
   });
 }
-async function encodeRemoteWorkspace(workspace: PersistedWorkspace) {
+async function encodeRemoteWorkspace(workspace: unknown) {
   try {
     return await workspaceCodec<{
       encoding: "gzip-base64" | "json";
@@ -1500,15 +1505,15 @@ async function encodeRemoteWorkspace(workspace: PersistedWorkspace) {
     return { encoding: "gzip-base64", data: bytesToBase64(compressed) };
   }
 }
-async function decodeRemoteWorkspace(
+async function decodeRemoteWorkspace<T = PersistedWorkspace>(
   payload: unknown,
-): Promise<PersistedWorkspace | null> {
+): Promise<T | null> {
   if (!payload || typeof payload !== "object") return null;
   const stored = payload as { encoding?: string; data?: unknown };
   try {
-    return await workspaceCodec<PersistedWorkspace | null>("decode", stored);
+    return await workspaceCodec<T | null>("decode", stored);
   } catch {
-    if (stored.encoding === "json") return stored.data as PersistedWorkspace;
+    if (stored.encoding === "json") return stored.data as T;
     if (
       stored.encoding !== "gzip-base64" ||
       typeof stored.data !== "string" ||
@@ -1518,8 +1523,66 @@ async function decodeRemoteWorkspace(
     const stream = new Blob([base64ToBytes(stored.data)])
       .stream()
       .pipeThrough(new DecompressionStream("gzip"));
-    return JSON.parse(await new Response(stream).text()) as PersistedWorkspace;
+    return JSON.parse(await new Response(stream).text()) as T;
   }
+}
+
+// A base central é salva por seção. Cada seção tem uma revisão no servidor, e a
+// gravação só é aceita quando parte da revisão atual — assim uma aba antiga não
+// apaga o que outra pessoa salvou. Tarefas e auditoria são enviadas item a item.
+const workspaceSections = [
+  "bundle",
+  "datasets",
+  "dimensionPremises",
+  "imports",
+  "importHistory",
+  "auditEvents",
+  "premises",
+  "tasks",
+  "logistics",
+  "commercialClosings",
+  "emailSettings",
+  "dashboardSettings",
+] as const satisfies readonly (keyof PersistedWorkspace)[];
+type WorkspaceSection = (typeof workspaceSections)[number];
+type WorkspaceSnapshot = Pick<PersistedWorkspace, WorkspaceSection>;
+const collectionSections = new Set<WorkspaceSection>(["tasks", "auditEvents"]);
+const operatorWritableSections = new Set<WorkspaceSection>([
+  "tasks",
+  "auditEvents",
+]);
+const workspaceSectionLabels: Record<WorkspaceSection, string> = {
+  bundle: "dimensões",
+  datasets: "planilhas operacionais",
+  dimensionPremises: "premissas de dimensões",
+  imports: "importações",
+  importHistory: "histórico de importações",
+  auditEvents: "auditoria",
+  premises: "premissas",
+  tasks: "tarefas",
+  logistics: "logística",
+  commercialClosings: "fechamentos",
+  emailSettings: "configurações de e-mail",
+  dashboardSettings: "configurações do painel",
+};
+
+function collectionPatch(current: unknown, synced: unknown) {
+  const items = (Array.isArray(current) ? current : []) as { id?: string }[];
+  const previous = new Map(
+    ((Array.isArray(synced) ? synced : []) as { id?: string }[])
+      .filter((item) => item && typeof item === "object" && item.id)
+      .map((item) => [String(item.id), JSON.stringify(item)]),
+  );
+  const currentIds = new Set<string>();
+  const upserts: unknown[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object" || !item.id) continue;
+    const id = String(item.id);
+    currentIds.add(id);
+    if (previous.get(id) !== JSON.stringify(item)) upserts.push(item);
+  }
+  const removed = [...previous.keys()].filter((id) => !currentIds.has(id));
+  return { upserts, removed };
 }
 
 function dateFromPlan(value: unknown) {
@@ -2660,6 +2723,53 @@ function Card({
     </div>
   );
 }
+function GroupExecutionList({
+  groups,
+  onSelect,
+}: {
+  groups: ReturnType<typeof summarizeByGroup>;
+  onSelect?: (group: string) => void;
+}) {
+  return (
+    <section aria-label="Execução por grupo" className="rounded-2xl border border-slate-200 bg-white p-4">
+      <h3 className="text-sm font-bold text-slate-900">Execução por grupo de mercadorias</h3>
+      <p className="mt-1 text-xs text-slate-600">
+        “Peso” é a parte do grupo na soma de volume planejado: grupos pesados dominam o percentual geral.
+      </p>
+      <ul className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {groups.map((item) => {
+          const body = (
+            <>
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-bold text-slate-800">{item.group}</span>
+                <span className="text-lg font-bold tabular-nums text-emerald-900">{formatPercent(item.percent)}</span>
+              </span>
+              <span className="mt-1 block text-xs tabular-nums text-slate-600">
+                {formatNumber(item.applied)} de {formatNumber(item.planned)} · peso {formatPercent(item.share)}
+              </span>
+            </>
+          );
+          return (
+            <li key={item.group}>
+              {onSelect ? (
+                <button
+                  aria-label={`Filtrar pelo grupo ${item.group}`}
+                  className="w-full rounded-xl border border-slate-200 p-3 text-left hover:border-emerald-600"
+                  onClick={() => onSelect(item.group)}
+                  type="button"
+                >
+                  {body}
+                </button>
+              ) : (
+                <div className="rounded-xl border border-slate-200 p-3">{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 function Progress({ value }: { value: number }) {
   return (
     <div className="h-2 overflow-hidden rounded-full bg-slate-100">
@@ -2875,15 +2985,23 @@ function Navigation({
   alertCount,
   lastUpdatedAt,
   onSelect,
+  onSignOut,
+  signingOut,
+  userName,
+  userRole,
 }: {
   active: string;
   alertCount: number;
   lastUpdatedAt?: string;
   onSelect: (value: string) => void;
+  onSignOut: () => void;
+  signingOut: boolean;
+  userName: string;
+  userRole: string;
 }) {
   return (
-    <aside className="command-sidebar fixed inset-y-0 left-0 z-20 hidden w-[264px] flex-col border-r border-emerald-950 bg-emerald-950 px-4 py-5 text-emerald-50 lg:flex">
-      <div className="px-3 pb-6">
+    <aside className="command-sidebar fixed inset-y-0 left-0 z-20 hidden w-[264px] flex-col border-r border-emerald-950 bg-emerald-950 px-4 py-4 text-emerald-50 lg:flex">
+      <div className="px-3 pb-3">
         <div className="flex items-center gap-3">
           <div className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-300 text-emerald-950">
             <Sprout className="h-5 w-5" />
@@ -2895,7 +3013,7 @@ function Navigation({
             </p>
           </div>
         </div>
-        <div className="mt-5 border-t border-emerald-800 pt-4">
+        <div className="mt-3 border-t border-emerald-800 pt-2">
           <p className="text-[10px] font-semibold tracking-[.1em] text-emerald-300">
             BASE OPERACIONAL
           </p>
@@ -2910,21 +3028,22 @@ function Navigation({
         <p className="px-3 pb-2 text-[10px] font-bold tracking-[.12em] text-emerald-300">
           ANÁLISE
         </p>
-        <div className="space-y-1">
+        <div className="space-y-0.5">
           {nav.map(([label, Icon], index) => (
             <Fragment key={label}>
               {index === 4 ? (
-                <p className="px-3 pb-2 pt-6 text-[10px] font-bold tracking-[.12em] text-emerald-300">
+                <p className="px-3 pb-1 pt-3 text-[10px] font-bold tracking-[.12em] text-emerald-300">
                   GESTÃO
                 </p>
               ) : null}
               <button
                 className={cn(
-                  "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition",
+                  "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm font-semibold transition",
                   active === label
                     ? "bg-emerald-300 text-emerald-950 shadow-sm"
                     : "text-emerald-100 hover:bg-emerald-900",
                 )}
+                aria-current={active === label ? "page" : undefined}
                 onClick={() => onSelect(label)}
                 type="button"
               >
@@ -2942,15 +3061,21 @@ function Navigation({
           ))}
         </div>
       </div>
-      <div className="mt-5 rounded-2xl border border-emerald-800 bg-emerald-900/70 p-4">
-        <ShieldCheck className="h-5 w-5 text-emerald-300" />
-        <p className="mt-3 text-xs font-bold text-white">
-          Conciliação pelo material
-        </p>
-        <p className="mt-1 text-[11px] leading-relaxed text-emerald-100">
-          A decisão usa o nome do material; códigos SAP servem somente ao
-          diagnóstico.
-        </p>
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-emerald-800 px-3 pt-2">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-bold text-emerald-50">{userName}</p>
+          <p className="text-[11px] text-emerald-300">{userRole}</p>
+        </div>
+        <button
+          aria-label="Sair da plataforma"
+          className="flex shrink-0 items-center gap-2 rounded-lg border border-emerald-700 px-3 py-2 text-xs font-bold text-emerald-50 hover:bg-emerald-900 disabled:opacity-60"
+          disabled={signingOut}
+          onClick={onSignOut}
+          type="button"
+        >
+          <LogOut aria-hidden="true" className="h-4 w-4" />
+          {signingOut ? "Saindo…" : "Sair"}
+        </button>
       </div>
     </aside>
   );
@@ -3479,7 +3604,39 @@ function StockDetails({
 }
 
 export default function Home() {
-  const [active, setActive] = useState("Visão geral");
+  const [active, setActive] = useState(
+    () =>
+      (typeof window !== "undefined" &&
+        viewFromHash(window.location.hash, nav.map(([label]) => label))) ||
+      "Visão geral",
+  );
+  useDialogKeyboard();
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== logoutSignalKey || !event.newValue) return;
+      workspaceHydrated.current = false;
+      window.location.replace(window.location.pathname);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  useEffect(() => {
+    const target = viewHash(active);
+    if (window.location.hash === target) return;
+    window.history[window.location.hash ? "pushState" : "replaceState"](null, "", target);
+  }, [active]);
+  useEffect(() => {
+    const syncView = () =>
+      setActive(
+        viewFromHash(window.location.hash, nav.map(([label]) => label)) || "Visão geral",
+      );
+    window.addEventListener("popstate", syncView);
+    window.addEventListener("hashchange", syncView);
+    return () => {
+      window.removeEventListener("popstate", syncView);
+      window.removeEventListener("hashchange", syncView);
+    };
+  }, []);
   const [showMobileNav, setShowMobileNav] = useState(false);
   const [datasets, setDatasets] = useState<Datasets>(emptyDatasets);
   const [uploads, setUploads] = useState<Partial<Record<SourceKey, File>>>({});
@@ -3707,6 +3864,24 @@ export default function Home() {
   );
   const [storageReady, setStorageReady] = useState(false);
   const [persistenceError, setPersistenceError] = useState("");
+  // Revisão de cada seção no servidor e a última versão confirmada de cada uma.
+  const workspaceRevisions = useRef<Partial<Record<WorkspaceSection, string>>>(
+    {},
+  );
+  const syncedWorkspace = useRef<Partial<WorkspaceSnapshot>>({});
+  const latestWorkspace = useRef<WorkspaceSnapshot | null>(null);
+  const workspaceBaselinePending = useRef(false);
+  const workspaceSaving = useRef(false);
+  const workspaceSaveQueued = useRef(false);
+  const workspaceHydrated = useRef(false);
+  const [alertLimit, setAlertLimit] = useState(alertPageSize);
+  const [signingOut, setSigningOut] = useState(false);
+  const [logoutWarning, setLogoutWarning] = useState("");
+  const [legacyChangedAt, setLegacyChangedAt] = useState("");
+  const workspaceSaveTimer = useRef<number | null>(null);
+  const flushWorkspaceRef = useRef<
+    ((options?: { keepalive?: boolean }) => Promise<void>) | null
+  >(null);
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [loginUsername, setLoginUsername] = useState("");
@@ -3789,13 +3964,215 @@ export default function Home() {
   }
 
   async function hydrateCentralWorkspace() {
+    workspaceHydrated.current = false;
     const response = await fetch("/api/workspace", { credentials: "include" });
     if (!response.ok)
       throw new Error("Não foi possível recuperar a carga central.");
-    const result = (await response.json()) as { workspace?: unknown };
-    const central = await decodeRemoteWorkspace(result.workspace);
-    const workspace = central || (await loadWorkspace());
-    applyWorkspace(workspace);
+    const result = (await response.json()) as {
+      sections?: Partial<Record<WorkspaceSection, unknown>>;
+      revisions?: Partial<Record<WorkspaceSection, string>>;
+      legacyChangedAt?: string | null;
+    };
+    setLegacyChangedAt(result.legacyChangedAt || "");
+    const entries = await Promise.all(
+      Object.entries(result.sections || {})
+        .filter(([name]) =>
+          (workspaceSections as readonly string[]).includes(name),
+        )
+        .map(
+          async ([name, payload]) =>
+            [name, await decodeRemoteWorkspace<unknown>(payload)] as const,
+        ),
+    );
+    const central = entries.length
+      ? (Object.fromEntries(entries) as unknown as PersistedWorkspace)
+      : null;
+    workspaceRevisions.current = { ...(result.revisions || {}) };
+    // Com base central, o estado aplicado vira a referência do que já está salvo.
+    // Sem base central (primeiro uso), a cópia local é enviada inteira.
+    workspaceBaselinePending.current = Boolean(central);
+    if (!central) syncedWorkspace.current = {};
+    applyWorkspace(central || (await loadWorkspace()));
+    workspaceHydrated.current = true;
+  }
+
+  function hasUnsavedChanges() {
+    const latest = latestWorkspace.current;
+    if (!latest || !currentUser || !workspaceHydrated.current) return false;
+    const isAdmin = currentUser.role === "admin";
+    return workspaceSections.some(
+      (name) =>
+        (isAdmin || operatorWritableSections.has(name)) &&
+        latest[name] !== syncedWorkspace.current[name],
+    );
+  }
+
+  async function settleWorkspaceSaves() {
+    if (workspaceSaveTimer.current !== null) {
+      window.clearTimeout(workspaceSaveTimer.current);
+      workspaceSaveTimer.current = null;
+    }
+    await flushWorkspace();
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      if (!workspaceSaving.current && !workspaceSaveQueued.current) break;
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+    }
+    // Dá tempo de a tela aplicar a resposta antes de comparar.
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+  }
+
+  async function signOut({ discardUnsaved = false } = {}) {
+    if (signingOut) return;
+    setSigningOut(true);
+    setLogoutWarning("");
+    setShowMobileNav(false);
+    try {
+      if (!discardUnsaved) {
+        await settleWorkspaceSaves();
+        if (workspaceSaving.current || hasUnsavedChanges()) {
+          setLogoutWarning("Há alterações que ainda não foram salvas na base central.");
+          return;
+        }
+      }
+      const response = await fetch("/api/auth", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "logout" }),
+      });
+      if (!response.ok) throw new Error("O servidor não confirmou a saída.");
+      // A partir daqui nada mais é salvo.
+      workspaceHydrated.current = false;
+      workspaceSaveQueued.current = false;
+      if (workspaceSaveTimer.current !== null) {
+        window.clearTimeout(workspaceSaveTimer.current);
+        workspaceSaveTimer.current = null;
+      }
+      await deleteLocalWorkspace();
+      window.localStorage.setItem(logoutSignalKey, String(Date.now()));
+      // Recarregar descarta todos os dados que estavam na memória da página.
+      window.location.replace(window.location.pathname);
+    } catch {
+      setLogoutWarning(
+        "Não foi possível encerrar a sessão. Verifique a conexão e tente de novo: você continua conectado.",
+      );
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  async function flushWorkspace(options: { keepalive?: boolean } = {}) {
+    const current = latestWorkspace.current;
+    if (!current || !currentUser || !workspaceHydrated.current) return;
+    if (workspaceSaving.current) {
+      workspaceSaveQueued.current = true;
+      return;
+    }
+    workspaceSaving.current = true;
+    try {
+      const isAdmin = currentUser.role === "admin";
+      const synced = syncedWorkspace.current;
+      const sections: Record<string, { base: string | null; data: unknown }> =
+        {};
+      const collections: Record<
+        string,
+        { base: string | null; upserts: unknown[]; removed: string[] }
+      > = {};
+      const sent: Partial<Record<WorkspaceSection, unknown>> = {};
+      for (const name of workspaceSections) {
+        const value = current[name];
+        if (value === synced[name]) continue;
+        // O servidor recusaria; o operador só registra tarefas e auditoria.
+        if (!isAdmin && !operatorWritableSections.has(name)) continue;
+        const base = workspaceRevisions.current[name] ?? null;
+        if (collectionSections.has(name)) {
+          const patch = collectionPatch(value, synced[name]);
+          if (!isAdmin) patch.removed = [];
+          if (patch.upserts.length || patch.removed.length)
+            collections[name] = { base, ...patch };
+        } else {
+          sections[name] = { base, data: await encodeRemoteWorkspace(value) };
+        }
+        sent[name] = value;
+      }
+      if (!Object.keys(sections).length && !Object.keys(collections).length) {
+        Object.assign(syncedWorkspace.current, sent);
+        return;
+      }
+      const body = JSON.stringify({ sections, collections });
+      const response = await fetch("/api/workspace", {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body,
+        // Ao fechar a aba, keepalive deixa o envio terminar depois que a página
+        // some. O navegador limita esse modo a ~64 KB, suficiente para tarefas.
+        keepalive: Boolean(options.keepalive) && body.length < 60_000,
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        collections?: Partial<Record<WorkspaceSection, unknown[]>>;
+        conflicts?: WorkspaceSection[];
+        error?: string;
+        revisions?: Partial<Record<WorkspaceSection, string>>;
+      };
+      Object.assign(workspaceRevisions.current, result.revisions || {});
+      const conflicts = new Set(result.conflicts || []);
+      if (response.ok || response.status === 409) {
+        for (const [name, value] of Object.entries(sent) as [
+          WorkspaceSection,
+          unknown,
+        ][]) {
+          if (conflicts.has(name)) continue;
+          (syncedWorkspace.current as Record<string, unknown>)[name] = value;
+        }
+        // O servidor devolve tarefas e auditoria já somadas às de outras pessoas.
+        // Só aplicamos se não houve nova edição local durante o envio.
+        const merged = result.collections || {};
+        if (merged.tasks && latestWorkspace.current?.tasks === sent.tasks) {
+          const tasksValue = merged.tasks as TaskItem[];
+          syncedWorkspace.current.tasks = tasksValue;
+          setTasks(tasksValue);
+        }
+        if (
+          merged.auditEvents &&
+          latestWorkspace.current?.auditEvents === sent.auditEvents
+        ) {
+          const auditValue = merged.auditEvents as AuditEvent[];
+          syncedWorkspace.current.auditEvents = auditValue;
+          setAuditEvents(auditValue);
+        }
+      }
+      if (response.status === 409) {
+        const labels = [...conflicts]
+          .map((name) => workspaceSectionLabels[name] || name)
+          .join(", ");
+        await hydrateCentralWorkspace();
+        throw new Error(
+          labels
+            ? `Outra pessoa alterou ${labels} enquanto você editava. A versão mais recente foi carregada; refaça sua última alteração nessa parte.`
+            : result.error ||
+                "A plataforma foi atualizada. Recarregue a página para continuar salvando.",
+        );
+      }
+      if (!response.ok)
+        throw new Error(
+          result.error || "Não foi possível salvar a carga central.",
+        );
+      setPersistenceError("");
+      await saveWorkspace(localWorkspaceSnapshot(current as PersistedWorkspace));
+    } catch (error) {
+      setPersistenceError(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível salvar a carga central.",
+      );
+    } finally {
+      workspaceSaving.current = false;
+      if (workspaceSaveQueued.current) {
+        workspaceSaveQueued.current = false;
+        window.setTimeout(() => void flushWorkspace(), 0);
+      }
+    }
   }
 
   useEffect(() => {
@@ -3829,58 +4206,40 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    latestWorkspace.current = {
+      bundle,
+      datasets,
+      dimensionPremises,
+      imports,
+      importHistory,
+      auditEvents,
+      premises,
+      tasks,
+      logistics,
+      commercialClosings,
+      emailSettings,
+      dashboardSettings,
+    };
     if (!storageReady || !currentUser) return;
+    if (workspaceBaselinePending.current) {
+      // Primeira renderização após carregar a base: nada a enviar.
+      workspaceBaselinePending.current = false;
+      syncedWorkspace.current = { ...latestWorkspace.current };
+      return;
+    }
+    flushWorkspaceRef.current = flushWorkspace;
     const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const payload = await encodeRemoteWorkspace({
-            bundle,
-            datasets,
-            dimensionPremises,
-            imports,
-            importHistory,
-            auditEvents,
-            premises,
-            tasks,
-            logistics,
-            commercialClosings,
-            emailSettings,
-            dashboardSettings,
-          });
-          const response = await fetch("/api/workspace", {
-            method: "PUT",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ payload }),
-          });
-          if (!response.ok)
-            throw new Error("Não foi possível salvar a carga central.");
-          await saveWorkspace(
-            localWorkspaceSnapshot({
-              bundle,
-              datasets,
-              dimensionPremises,
-              imports,
-              importHistory,
-              auditEvents,
-              premises,
-              tasks,
-              logistics,
-              commercialClosings,
-              emailSettings,
-              dashboardSettings,
-            }),
-          );
-        } catch (error) {
-          setPersistenceError(
-            error instanceof Error
-              ? error.message
-              : "Não foi possível salvar a carga central.",
-          );
-        }
-      })();
+      workspaceSaveTimer.current = null;
+      void flushWorkspace();
     }, 700);
-    return () => window.clearTimeout(timer);
+    workspaceSaveTimer.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (workspaceSaveTimer.current === timer)
+        workspaceSaveTimer.current = null;
+    };
+    // flushWorkspace lê o estado pelos refs; reagendar a cada render seria inútil.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     auditEvents,
     bundle,
@@ -3897,6 +4256,36 @@ export default function Home() {
     storageReady,
     tasks,
   ]);
+
+  useEffect(() => {
+    // Edição feita há menos de 700 ms ainda não foi enviada. Ao esconder ou
+    // fechar a aba, envia na hora; se ainda houver envio em andamento ao sair,
+    // o navegador pergunta antes de fechar.
+    const flushNow = () => {
+      if (workspaceSaveTimer.current === null) return;
+      window.clearTimeout(workspaceSaveTimer.current);
+      workspaceSaveTimer.current = null;
+      void flushWorkspaceRef.current?.({ keepalive: true });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushNow();
+    };
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      flushNow();
+      if (workspaceSaving.current || workspaceSaveQueued.current) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", flushNow);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", flushNow);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 60_000);
@@ -4743,6 +5132,10 @@ export default function Home() {
     oldestSource?.[1].fileModifiedAt,
     clock,
   );
+  const oldestSourceTitle =
+    sourceConfig.find((source) => source.key === oldestSource?.[0])?.title ||
+    oldestSource?.[0] ||
+    "";
 
   const reconciliationIssues = useMemo<ReconciliationIssue[]>(() => {
     const issues = new Map<string, ReconciliationIssue>();
@@ -5587,6 +5980,19 @@ export default function Home() {
     );
     return { applied, appliedDose, executedArea, impact, planned, plannedDose };
   }, [performanceRows]);
+  const performanceByGroup = useMemo(
+    () =>
+      summarizeByGroup(
+        performanceRows.map((row) => ({
+          group: row.merchandiseGroup,
+          planned: row.plannedVolume,
+          applied: row.appliedVolume,
+        })),
+      ),
+    [performanceRows],
+  );
+  const performanceGroup = singleValue(performanceRows, (row) => row.merchandiseGroup);
+  const performanceMaterial = singleValue(performanceRows, (row) => row.standardMaterial);
 
   const provision = useMemo(() => {
     const start = new Date(evaluationDate + "T00:00:00");
@@ -9881,6 +10287,7 @@ export default function Home() {
     ? dashboardLedger.reduce((sum, row) => sum + row.shortage, 0)
     : consolidatedSupply.shortage;
   const hasData = sourceConfig.some((source) => Boolean(imports[source.key]));
+  const headerStatus = baseStatus(hasData, oldestSource?.[1].fileModifiedAt, clock);
   const scopedTasks = isOperator
     ? tasks.filter(
         (task) =>
@@ -10055,15 +10462,20 @@ export default function Home() {
   if (active === "Visão geral") {
     content = hasData ? (
       <section className="space-y-6">
+        <GroupExecutionList
+          groups={summarizeByGroup(
+            dashboardLedger.map((row) => ({ group: row.merchandiseGroup, planned: row.planned, applied: row.applied })),
+          )}
+        />
         <div className="grid gap-3 md:grid-cols-3">
           <Card
-            label="Execução de materiais"
-            value={percent(totalApplied, totalPlanned).toFixed(1) + "%"}
+            label="Execução de materiais · todos os ciclos"
+            value={percentageText(totalApplied, totalPlanned)}
             note={
               formatNumber(totalApplied) +
               " de " +
               formatNumber(totalPlanned) +
-              " planejados"
+              " planejados, somando todos os grupos"
             }
             tone="emerald"
           />
@@ -10384,7 +10796,7 @@ export default function Home() {
             Exportar Excel
           </button>
         </div>
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+        <div className="table-scroll rounded-2xl border border-slate-200 bg-white">
           <table className="w-full min-w-[1300px] text-left text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
               <tr>
@@ -10608,37 +11020,46 @@ export default function Home() {
               performanceSummary.planned,
             )}
             note={
-              formatNumber(performanceSummary.applied) +
-              " executado de " +
-              formatNumber(performanceSummary.planned) +
-              " planejado"
+              performanceGroup === null && performanceByGroup.length > 1
+                ? `Soma de ${performanceByGroup.length} grupos; ${performanceByGroup[0].group} é ${formatPercent(performanceByGroup[0].share)} do volume. Compare por grupo abaixo.`
+                : formatNumber(performanceSummary.applied) +
+                  " executado de " +
+                  formatNumber(performanceSummary.planned) +
+                  " planejado"
             }
             tone="emerald"
           />
           <Card
             label="Dose utilizada"
-            value={formatDose(performanceSummary.appliedDose)}
+            value={performanceMaterial === null ? "—" : formatDose(performanceSummary.appliedDose)}
             note={
-              performanceSummary.plannedDose === null
-                ? "Área ainda não conciliada"
-                : "Planejado: " + formatDose(performanceSummary.plannedDose)
+              performanceMaterial === null
+                ? "Doses de produtos diferentes não se somam. Busque um único material."
+                : performanceSummary.plannedDose === null
+                  ? "Área ainda não conciliada"
+                  : `${performanceMaterial} · planejado: ${formatDose(performanceSummary.plannedDose)}`
             }
             tone="emerald"
           />
           <Card
             label="Impacto da mudança de dose"
-            value={signedNumber(performanceSummary.impact)}
+            value={performanceGroup === null ? "—" : signedNumber(performanceSummary.impact)}
             note={
-              performanceSummary.impact > 0
-                ? "volume adicional na área executada"
-                : performanceSummary.impact < 0
-                  ? "volume abaixo do planejado"
-                  : "sem variação nas áreas conciliadas"
+              performanceGroup === null
+                ? "Selecione um grupo para somar o impacto em volume."
+                : performanceSummary.impact > 0
+                  ? `volume adicional na área executada · ${performanceGroup}`
+                  : performanceSummary.impact < 0
+                    ? `volume abaixo do planejado · ${performanceGroup}`
+                    : "sem variação nas áreas conciliadas"
             }
-            tone={performanceSummary.impact > 0 ? "amber" : "slate"}
+            tone={performanceGroup !== null && performanceSummary.impact > 0 ? "amber" : "slate"}
           />
         </div>
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+        {performanceByGroup.length > 1 ? (
+          <GroupExecutionList groups={performanceByGroup} onSelect={setGroupFilter} />
+        ) : null}
+        <div className="table-scroll rounded-2xl border border-slate-200 bg-white">
           <table className="w-full min-w-[1380px] text-left text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
               <tr>
@@ -11067,7 +11488,7 @@ export default function Home() {
         </div>
         {filteredOperationalAlerts.length ? (
           <div className="grid gap-3">
-            {filteredOperationalAlerts.map((alert) => (
+            {filteredOperationalAlerts.slice(0, alertLimit).map((alert) => (
               <article
                 className={cn(
                   "rounded-2xl border p-4",
@@ -11102,12 +11523,37 @@ export default function Home() {
                       </div>
                     ) : null}
                   </div>
-                  <span className="rounded-full bg-white/80 px-3 py-1 text-xs font-bold">
-                    {alertLabel[alert.severity]} · {alert.metric}
-                  </span>
+                  <div className="flex flex-col items-end gap-2">
+                    <span className="rounded-full bg-white/80 px-3 py-1 text-xs font-bold">
+                      {alertLabel[alert.severity]} · {alert.metric}
+                    </span>
+                    <button
+                      aria-label={`Criar tarefa para ${alert.title}`}
+                      className="rounded-lg border border-current/30 px-3 py-2 text-xs font-bold hover:bg-white/60"
+                      onClick={() => {
+                        // Só preenche o formulário; a tarefa é criada ao confirmar.
+                        setTaskPendingId("");
+                        setTaskTitle(`${alert.category}: ${alert.title}`);
+                        setTaskNote(alert.detail);
+                        setActive("Tarefas");
+                      }}
+                      type="button"
+                    >
+                      Criar tarefa
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}
+            {filteredOperationalAlerts.length > alertLimit ? (
+              <button
+                className="rounded-xl border border-emerald-700 bg-white px-4 py-3 text-sm font-bold text-emerald-800"
+                onClick={() => setAlertLimit((current) => current + alertPageSize)}
+                type="button"
+              >
+                Mostrar mais ({formatNumber(filteredOperationalAlerts.length - alertLimit)} restantes)
+              </button>
+            ) : null}
           </div>
         ) : (
           <Empty
@@ -17575,6 +18021,10 @@ export default function Home() {
         alertCount={operationalAlerts.length + farol.alert}
         lastUpdatedAt={latestDataUpdate}
         onSelect={setActive}
+        onSignOut={() => void signOut()}
+        signingOut={signingOut}
+        userName={currentUser?.name || ""}
+        userRole={currentUser?.role === "admin" ? "Administrador" : "Operador"}
       />
       <div className="lg:pl-[264px]">
         <header className="command-header sticky top-0 z-10 flex min-h-[64px] items-center justify-between gap-3 border-b border-emerald-950/10 bg-[#f8faf6]/95 px-4 py-2.5 lg:min-h-[72px] lg:px-9">
@@ -17631,25 +18081,42 @@ export default function Home() {
               </h1>
               {active !== "Fechamentos" ? (
                 <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-                  {hasData
-                    ? "Dados carregados, conciliados e prontos para leitura operacional."
-                    : "Importe as fontes para ativar a leitura operacional e a conciliação de materiais."}
+                  {!hasData
+                    ? "Importe as fontes para ativar a leitura operacional e a conciliação de materiais."
+                    : headerStatus.stale
+                      ? `Confirme os números antes de decidir. Fonte mais antiga: ${oldestSourceTitle}, de ${formatDateTime(oldestSource?.[1].fileModifiedAt)}.`
+                      : "Dados carregados, conciliados e prontos para leitura operacional."}
                 </p>
               ) : null}
             </div>
-            {active !== "Fechamentos" ? (
-              <div
-                className={cn(
-                  "rounded-xl border px-3 py-2 text-xs font-bold",
-                  hasData
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                    : "border-amber-200 bg-amber-50 text-amber-900",
-                )}
-              >
-                {hasData ? "Base pronta para análise" : "Aguardando fontes"}
-              </div>
-            ) : null}
+            <div
+              className={cn(
+                "rounded-xl border px-3 py-2 text-xs font-bold",
+                statusToneClasses[headerStatus.tone],
+              )}
+              role="status"
+            >
+              {headerStatus.title}
+            </div>
           </section>
+          {persistenceError && active !== "Importações" ? (
+            <div className="mb-5 flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800" role="alert">
+              <p className="max-w-3xl font-semibold">{persistenceError}</p>
+              <button
+                className="rounded-lg border border-current/30 px-3 py-1.5 text-xs font-bold"
+                onClick={() => setPersistenceError("")}
+                type="button"
+              >
+                Entendi
+              </button>
+            </div>
+          ) : null}
+          {legacyChangedAt ? (
+            <div className="mb-5 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-950" role="alert">
+              <strong>Uma versão antiga do site gravou na base em {formatDateTime(legacyChangedAt)}.</strong>{" "}
+              Essas alterações não aparecem aqui. Fale com quem administra a plataforma antes de importar ou editar dados.
+            </div>
+          ) : null}
           {content}
         </div>
       </div>
@@ -17680,6 +18147,38 @@ export default function Home() {
           <span>Mais</span>
         </button>
       </nav>
+      {logoutWarning ? (
+        <div
+          aria-labelledby="logout-warning-title"
+          aria-modal="true"
+          className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/50 p-4"
+          role="dialog"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5">
+            <h2 className="text-lg font-bold text-slate-900" id="logout-warning-title">
+              Sair da plataforma
+            </h2>
+            <p className="mt-2 text-sm text-slate-700">{logoutWarning}</p>
+            {persistenceError ? <p className="mt-2 text-sm text-rose-800">{persistenceError}</p> : null}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700"
+                onClick={() => setLogoutWarning("")}
+                type="button"
+              >
+                Fechar
+              </button>
+              <button
+                className="rounded-xl bg-rose-700 px-4 py-2 text-sm font-bold text-white"
+                onClick={() => void signOut({ discardUnsaved: true })}
+                type="button"
+              >
+                Sair sem salvar
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {showMobileNav ? (
         <div
           aria-modal="true"
@@ -17723,6 +18222,19 @@ export default function Home() {
                   {label}
                 </button>
               ))}
+            </div>
+            <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-200 pt-3">
+              <p className="min-w-0 truncate text-sm font-bold text-slate-700">{currentUser?.name}</p>
+              <button
+                aria-label="Sair da plataforma"
+                className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700 disabled:opacity-60"
+                disabled={signingOut}
+                onClick={() => void signOut()}
+                type="button"
+              >
+                <LogOut aria-hidden="true" className="h-4 w-4" />
+                {signingOut ? "Saindo…" : "Sair"}
+              </button>
             </div>
           </div>
         </div>

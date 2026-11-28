@@ -43,7 +43,17 @@ export async function ensureSchema() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`;
     await db`ALTER TABLE agronexus_users ADD COLUMN IF NOT EXISTS nucleus TEXT NOT NULL DEFAULT ''`;
-  })();
+    await db`ALTER TABLE agronexus_platform_workspace ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 1`;
+    await db`CREATE TABLE IF NOT EXISTS agronexus_login_attempts (
+      attempt_key TEXT PRIMARY KEY,
+      failures INT NOT NULL DEFAULT 0,
+      window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      locked_until TIMESTAMPTZ
+    )`;
+  })().catch((error) => {
+    schemaReady = undefined;
+    throw error;
+  });
   return schemaReady;
 }
 
@@ -57,8 +67,17 @@ export async function passwordRecord(password) {
   return { passwordHash: Buffer.from(hash).toString("base64url"), passwordSalt: salt };
 }
 
+// Usado quando o login não existe: o scrypt roda do mesmo jeito, para que o tempo
+// de resposta não revele quais logins estão cadastrados.
+const decoyCredential = {
+  password_salt: "agronexus-decoy-salt",
+  password_hash: Buffer.alloc(64).toString("base64url"),
+};
+
 export async function passwordMatches(password, user) {
-  const hash = await scrypt(String(password), user.password_salt, 64);
+  const credential = user || decoyCredential;
+  const hash = await scrypt(String(password), credential.password_salt, 64);
+  if (!user) return false;
   const expected = Buffer.from(user.password_hash, "base64url");
   const received = Buffer.from(hash);
   return expected.length === received.length && timingSafeEqual(expected, received);
@@ -113,7 +132,55 @@ export async function updateUser({ id, username, name, password, role, nucleus =
       password_salt = COALESCE(${credential?.passwordSalt || null}, password_salt)
     WHERE id = ${target.id}
     RETURNING id, username, display_name, role, nucleus`;
+  // Senha nova encerra as sessões abertas com a senha antiga.
+  if (credential) await sql()`DELETE FROM agronexus_sessions WHERE user_id = ${target.id}`;
   return publicUser(rows[0]);
+}
+
+const loginPolicy = {
+  user: { maxFailures: 5, windowMinutes: 15, lockMinutes: 15 },
+  ip: { maxFailures: 30, windowMinutes: 15, lockMinutes: 15 },
+};
+
+export function clientAddress(request) {
+  const forwarded = String(request.headers?.["x-forwarded-for"] || "").split(",")[0].trim();
+  return String(request.headers?.["x-real-ip"] || forwarded || "desconhecido");
+}
+
+function attemptKeys(username, address) {
+  return [
+    { key: `user:${normalizeUsername(username)}`, policy: loginPolicy.user },
+    { key: `ip:${address}`, policy: loginPolicy.ip },
+  ];
+}
+
+// Segundos até o desbloqueio, ou 0 quando a tentativa pode seguir.
+export async function loginLockSeconds(username, address) {
+  await ensureSchema();
+  const keys = attemptKeys(username, address).map(({ key }) => key);
+  const rows = await sql()`SELECT CEIL(EXTRACT(EPOCH FROM (MAX(locked_until) - NOW())))::int AS seconds
+    FROM agronexus_login_attempts WHERE attempt_key = ANY(${keys}) AND locked_until > NOW()`;
+  return Math.max(0, Number(rows[0]?.seconds || 0));
+}
+
+export async function recordLoginFailure(username, address) {
+  await ensureSchema();
+  const db = sql();
+  for (const { key, policy } of attemptKeys(username, address)) {
+    await db`INSERT INTO agronexus_login_attempts AS a (attempt_key, failures, window_started_at)
+      VALUES (${key}, 1, NOW())
+      ON CONFLICT (attempt_key) DO UPDATE SET
+        failures = CASE WHEN a.window_started_at < NOW() - make_interval(mins => ${policy.windowMinutes}) THEN 1 ELSE a.failures + 1 END,
+        window_started_at = CASE WHEN a.window_started_at < NOW() - make_interval(mins => ${policy.windowMinutes}) THEN NOW() ELSE a.window_started_at END`;
+    await db`UPDATE agronexus_login_attempts
+      SET locked_until = NOW() + make_interval(mins => ${policy.lockMinutes}), failures = 0, window_started_at = NOW()
+      WHERE attempt_key = ${key} AND failures >= ${policy.maxFailures}`;
+  }
+}
+
+export async function clearLoginFailures(username) {
+  await ensureSchema();
+  await sql()`DELETE FROM agronexus_login_attempts WHERE attempt_key = ${`user:${normalizeUsername(username)}`}`;
 }
 
 export async function deleteUser(id, requesterId) {
@@ -149,6 +216,7 @@ export async function createSession(response, userId) {
   await ensureSchema();
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 12).toISOString();
+  await sql()`DELETE FROM agronexus_sessions WHERE expires_at < NOW()`;
   await sql()`INSERT INTO agronexus_sessions (token_hash, user_id, expires_at) VALUES (${tokenHash(token)}, ${userId}, ${expiresAt})`;
   response.setHeader("Set-Cookie", `agronexus_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=43200`);
 }
@@ -229,46 +297,143 @@ function compactRow(row, source) {
   return compact;
 }
 
-function compactWorkspacePayload(payload) {
-  try {
-    const workspace = payload?.encoding === "gzip-base64"
-      ? JSON.parse(gunzipSync(Buffer.from(payload.data, "base64url")).toString("utf8"))
-      : payload?.data;
-    if (!workspace?.datasets || typeof workspace.datasets !== "object") return { changed: false, payload };
-    let changed = false;
-    const datasets = {};
-    for (const [source, rows] of Object.entries(workspace.datasets)) {
-      if (!Array.isArray(rows) || !compactSources[source]) { datasets[source] = rows; continue; }
-      const isCompact = rows.every((row) => row && typeof row === "object" && row._c === 1);
-      datasets[source] = isCompact ? rows : rows.map((row) => compactRow(row, source));
-      changed ||= !isCompact;
-    }
-    if (!changed) return { changed: false, payload };
-    const data = { ...workspace, datasets };
-    return { changed: true, payload: { encoding: "gzip-base64", data: gzipSync(JSON.stringify(data)).toString("base64url"), version: 2 } };
-  } catch {
-    return { changed: false, payload };
+// A base operacional é gravada em seções independentes, cada uma com um número
+// de revisão. Assim, salvar uma tarefa não reescreve as planilhas e duas pessoas
+// editando ao mesmo tempo não apagam o trabalho uma da outra: a gravação só é
+// aceita quando parte da revisão atual daquela seção.
+export const workspaceSections = [
+  "bundle", "datasets", "dimensionPremises", "imports", "importHistory", "auditEvents",
+  "premises", "tasks", "logistics", "commercialClosings", "emailSettings", "dashboardSettings",
+];
+// O prefixo tem versão. As linhas "section:*" criadas no teste de 25/11/2026
+// ficaram desatualizadas (a produção voltou a gravar em "operacional"), por isso
+// são ignoradas: a migração parte sempre da linha "operacional" mais recente.
+const sectionPrefix = "v2:section:";
+const migrationMarkerKey = "v2:meta";
+const legacyWorkspaceKey = "operacional";
+let migrationReady;
+
+export function decodeSectionPayload(payload) {
+  if (!payload || typeof payload !== "object") return undefined;
+  if (payload.encoding === "gzip-base64" && typeof payload.data === "string") {
+    // "base64" aceita tanto o alfabeto padrão (navegador) quanto o URL-safe (API).
+    return JSON.parse(gunzipSync(Buffer.from(payload.data, "base64")).toString("utf8"));
   }
+  if (payload.encoding === "json") return payload.data;
+  return undefined;
 }
 
-export async function readWorkspace() {
-  await ensureSchema();
-  const rows = await sql()`SELECT payload, updated_at AS "updatedAt" FROM agronexus_platform_workspace WHERE workspace_key = 'operacional' LIMIT 1`;
-  const row = rows[0];
-  if (!row) return null;
-  const compacted = compactWorkspacePayload(row.payload);
-  if (!compacted.changed) return row;
-  await sql()`UPDATE agronexus_platform_workspace SET payload = ${JSON.stringify(compacted.payload)}::jsonb, updated_at = NOW() WHERE workspace_key = 'operacional'`;
-  return { ...row, payload: compacted.payload, updatedAt: new Date().toISOString() };
+export function encodeSectionPayload(value) {
+  return { encoding: "gzip-base64", data: gzipSync(JSON.stringify(value ?? null)).toString("base64url") };
 }
 
-export async function writeWorkspace(_userId, payload) {
+export function compactDatasets(datasets) {
+  if (!datasets || typeof datasets !== "object") return { changed: false, datasets };
+  let changed = false;
+  const next = {};
+  for (const [source, rows] of Object.entries(datasets)) {
+    if (!Array.isArray(rows) || !compactSources[source]) { next[source] = rows; continue; }
+    const isCompact = rows.every((row) => row && typeof row === "object" && row._c === 1);
+    next[source] = isCompact ? rows : rows.map((row) => compactRow(row, source));
+    changed ||= !isCompact;
+  }
+  return { changed, datasets: changed ? next : datasets };
+}
+
+async function migrateLegacyWorkspace() {
+  const db = sql();
+  const marker = await db`SELECT 1 FROM agronexus_platform_workspace WHERE workspace_key = ${migrationMarkerKey} LIMIT 1`;
+  if (marker.length) return;
+  const rows = await db`SELECT payload, updated_at::text AS "updatedAt" FROM agronexus_platform_workspace WHERE workspace_key = ${legacyWorkspaceKey} LIMIT 1`;
+  let workspace = {};
+  if (rows[0]) {
+    // Se a base antiga não puder ser lida, a migração falha por inteiro: melhor um
+    // erro visível do que abrir a plataforma vazia.
+    workspace = decodeSectionPayload(rows[0].payload) ?? rows[0].payload;
+    if (!workspace || typeof workspace !== "object") throw new Error("A base operacional antiga está em formato desconhecido.");
+  }
+  const insert = (key, payload) => db`INSERT INTO agronexus_platform_workspace (workspace_key, payload, revision, updated_at)
+    VALUES (${key}, ${JSON.stringify(payload)}::jsonb, 1, NOW())
+    ON CONFLICT (workspace_key) DO NOTHING`;
+  const statements = [];
+  for (const name of workspaceSections) {
+    if (workspace[name] === undefined) continue;
+    const value = name === "datasets" ? compactDatasets(workspace[name]).datasets : workspace[name];
+    statements.push(insert(sectionPrefix + name, encodeSectionPayload(value)));
+  }
+  statements.push(insert(migrationMarkerKey, { legacyUpdatedAt: rows[0]?.updatedAt ?? null, migratedAt: new Date().toISOString() }));
+  // Tudo ou nada: ninguém enxerga uma base pela metade. A linha antiga permanece intacta.
+  await db.transaction(statements);
+}
+
+// Indica que uma versão antiga do site (rollback ou preview antigo no mesmo banco)
+// gravou em "operacional" depois da migração. Nada é sobrescrito automaticamente;
+// o administrador é avisado para decidir.
+export async function legacyDivergence() {
+  await ensureWorkspaceReady();
+  const rows = await sql()`SELECT l.updated_at AS "changedAt"
+    FROM agronexus_platform_workspace l
+    JOIN agronexus_platform_workspace m ON m.workspace_key = ${migrationMarkerKey}
+    WHERE l.workspace_key = ${legacyWorkspaceKey}
+      AND l.updated_at > COALESCE((m.payload->>'legacyUpdatedAt')::timestamptz, m.updated_at)
+    LIMIT 1`;
+  return rows[0]?.changedAt ?? null;
+}
+
+async function ensureWorkspaceReady() {
   await ensureSchema();
-  const rows = await sql()`INSERT INTO agronexus_platform_workspace (workspace_key, payload, updated_at)
-    VALUES ('operacional', ${JSON.stringify(payload)}::jsonb, NOW())
-    ON CONFLICT (workspace_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()
-    RETURNING updated_at AS "updatedAt"`;
-  return rows[0];
+  if (!migrationReady) migrationReady = migrateLegacyWorkspace().catch((error) => {
+    migrationReady = undefined;
+    throw error;
+  });
+  return migrationReady;
+}
+
+export async function readWorkspaceSections() {
+  await ensureWorkspaceReady();
+  const rows = await sql()`SELECT workspace_key, payload, revision::text AS revision FROM agronexus_platform_workspace
+    WHERE workspace_key LIKE ${`${sectionPrefix}%`}`;
+  const sections = {};
+  for (const row of rows) {
+    const name = row.workspace_key.slice(sectionPrefix.length);
+    if (workspaceSections.includes(name)) sections[name] = { payload: row.payload, revision: row.revision };
+  }
+  return sections;
+}
+
+// Leitura de algumas seções já decodificadas (usada pelas transferências).
+export async function readWorkspaceValues(names) {
+  const entries = await Promise.all(names.map(async (name) => [name, (await readSection(name))?.value]));
+  return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+}
+
+export async function readSection(name) {
+  await ensureWorkspaceReady();
+  const rows = await sql()`SELECT payload, revision::text AS revision FROM agronexus_platform_workspace
+    WHERE workspace_key = ${sectionPrefix + name} LIMIT 1`;
+  if (!rows[0]) return null;
+  return { value: decodeSectionPayload(rows[0].payload), revision: rows[0].revision };
+}
+
+// Retorna a nova revisão, ou null quando a seção mudou desde `baseRevision`.
+export async function writeSection(name, value, baseRevision) {
+  await ensureWorkspaceReady();
+  const db = sql();
+  const key = sectionPrefix + name;
+  const payload = JSON.stringify(encodeSectionPayload(value));
+  if (baseRevision === null || baseRevision === undefined || baseRevision === "") {
+    const inserted = await db`INSERT INTO agronexus_platform_workspace (workspace_key, payload, revision, updated_at)
+      VALUES (${key}, ${payload}::jsonb, 1, NOW())
+      ON CONFLICT (workspace_key) DO NOTHING
+      RETURNING revision::text AS revision`;
+    return inserted[0]?.revision ?? null;
+  }
+  if (!/^\d+$/.test(String(baseRevision))) return null;
+  const rows = await db`UPDATE agronexus_platform_workspace
+    SET payload = ${payload}::jsonb, revision = revision + 1, updated_at = NOW()
+    WHERE workspace_key = ${key} AND revision = ${String(baseRevision)}::bigint
+    RETURNING revision::text AS revision`;
+  return rows[0]?.revision ?? null;
 }
 
 export function sendError(response, status, error) {

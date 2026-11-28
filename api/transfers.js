@@ -1,7 +1,6 @@
 import { neon } from "@neondatabase/serverless";
 import { randomUUID } from "node:crypto";
-import { gunzipSync } from "node:zlib";
-import { currentUser, listUsers, sendError } from "./_core.js";
+import { currentUser, listUsers, readWorkspaceValues, sendError } from "./_core.js";
 import { sapLotHeaders, sapUnitHeaders } from "../lib/sap-logistics-fields.mjs";
 
 const STAGES = { fiscal: "Aguardando notas fiscais", recipe: "Aguardando receituário", done: "Concluída", deletion_pending: "Aguardando confirmação de exclusão", deleted: "Excluída" };
@@ -29,12 +28,9 @@ async function schema(db) {
   return ready;
 }
 
-async function readCentral(db) {
-  const rows = await db`SELECT payload FROM agronexus_platform_workspace WHERE workspace_key = 'operacional' LIMIT 1`;
-  let workspace = rows[0]?.payload;
-  if (workspace?.encoding === "gzip-base64") workspace = JSON.parse(gunzipSync(Buffer.from(workspace.data, "base64url")).toString("utf8"));
-  else if (workspace?.encoding === "json") workspace = workspace.data;
-  return workspace;
+// Só as seções que as transferências usam.
+async function readCentral() {
+  return readWorkspaceValues(["datasets", "bundle", "dimensionPremises", "imports"]);
 }
 
 function centersFrom(workspace) {
@@ -44,7 +40,7 @@ function centersFrom(workspace) {
   }
   return Object.entries(result).filter(([code, nucleus]) => /^[A-Z0-9]{4}$/.test(code) && String(nucleus).startsWith("NC-")).map(([code, nucleus]) => ({ code, nucleus: String(nucleus).replace("NC-VER", "NC-AGV") })).sort((a,b) => a.code.localeCompare(b.code));
 }
-async function centers(db) { return centersFrom(await readCentral(db)); }
+async function centers() { return centersFrom(await readCentral()); }
 
 function stockValue(row, compact, aliases) {
   if (row._c === 1) return row[compact];
@@ -157,11 +153,11 @@ export default async function handler(req, res) {
         return res.status(200).send(Buffer.from(files[0].data, "base64"));
       }
       if (req.query?.origin) {
-        const workspace = await readCentral(db);
+        const workspace = await readCentral();
         const origin = authorizeOrigin(user, workspace, req.query.origin);
         return res.status(200).json({ options: stockOptions(workspace, origin.code), importedAt: workspace?.imports?.estoque?.importedAt || null });
       }
-      const units = await centers(db);
+      const units = await centers();
       const assignees = user.role === "admin" ? (await listUsers()).map((u) => ({ id: u.id, name: u.name, username: u.username })) : [];
       return res.status(200).json({ rows: await list(db, user), units, assignees });
     }
@@ -172,7 +168,7 @@ export default async function handler(req, res) {
       const previous = editing ? await load(db, clean(body.id, 80), user) : null;
       if (editing && (user.role !== "admin" || previous.stage !== "fiscal")) fail("Edição permitida apenas ao administrador antes do encaminhamento fiscal.", 403);
       if (editing && Number(body.revision) !== previous.revision) fail("A transferência mudou. Atualize antes de editar.", 409);
-      const workspace = await readCentral(db);
+      const workspace = await readCentral();
       const origin = authorizeOrigin(user, workspace, body.origin);
       const destination = centersFrom(workspace).find((u) => u.code === norm(body.destination));
       if (!destination || origin.code === destination.code) fail("Selecione origem e destino diferentes e cadastrados.");

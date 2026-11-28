@@ -1,3 +1,4 @@
+import { canonicalGroup } from "@/lib/merchandise-group";
 import { normalizeMaterial, type DimensionBundle } from "@/lib/material-dimension";
 import { pendingOrderDetailFields, pendingOrderQuantityAliases } from "./pending-order-fields.mjs";
 import { sapItemHeaders, sapLotHeaders, sapOrderHeaders, sapTransitDestinationHeaders, sapTransitQuantityHeaders, sapTransitSupplierHeaders, sapUnitHeaders } from "./sap-logistics-fields.mjs";
@@ -432,7 +433,7 @@ export function productFor(row: OperationalRow, source: ProductSource, bundle: D
     canonicalKey,
     canonicalName,
     code,
-    merchandiseGroup: dimension?.merchandiseGroup || "Sem grupo",
+    merchandiseGroup: canonicalGroup(dimension?.merchandiseGroup),
     rawName: rawName || "Sem descrição",
     subgroup: dimension?.subgroup || "Sem subgrupo",
     resolvedByDimension: Boolean(dimension),

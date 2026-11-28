@@ -1,7 +1,20 @@
-import { clearSession, createSession, currentUser, findUser, passwordMatches, publicUser, sendError } from "./_core.js";
+import {
+  clearLoginFailures,
+  clearSession,
+  clientAddress,
+  createSession,
+  currentUser,
+  findUser,
+  loginLockSeconds,
+  passwordMatches,
+  publicUser,
+  recordLoginFailure,
+  sendError,
+} from "./_core.js";
 
 export default async function handler(request, response) {
   try {
+    response.setHeader("Cache-Control", "no-store");
     if (request.method === "GET") return response.status(200).json({ user: await currentUser(request) });
     if (request.method !== "POST") {
       response.setHeader("Allow", "GET, POST");
@@ -14,8 +27,21 @@ export default async function handler(request, response) {
     const username = String(request.body?.username || "");
     const password = String(request.body?.password || "");
     if (!username || !password) return sendError(response, 400, "Informe login e senha.");
+    if (username.length > 120 || password.length > 512) return sendError(response, 400, "Login ou senha inválidos.");
+    const address = clientAddress(request);
+    const lockSeconds = await loginLockSeconds(username, address);
+    if (lockSeconds > 0) {
+      response.setHeader("Retry-After", String(lockSeconds));
+      const minutes = Math.max(1, Math.ceil(lockSeconds / 60));
+      return sendError(response, 429, `Muitas tentativas sem sucesso. Tente novamente em ${minutes} minuto(s).`);
+    }
     const user = await findUser(username);
-    if (!user || !(await passwordMatches(password, user))) return sendError(response, 401, "Login ou senha inválidos.");
+    // passwordMatches roda o scrypt mesmo sem usuário, para manter o mesmo tempo de resposta.
+    if (!(await passwordMatches(password, user))) {
+      await recordLoginFailure(username, address);
+      return sendError(response, 401, "Login ou senha inválidos.");
+    }
+    await clearLoginFailures(username);
     await createSession(response, user.id);
     return response.status(200).json({ user: publicUser(user) });
   } catch (error) {

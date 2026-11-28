@@ -500,3 +500,44 @@ table {
   .pacman-loader path,
   .pacman-dot { animation: none; }
 }
+
+/* Item ativo (fundo verde claro) mantém texto escuro também no tema escuro. */
+[data-theme="dark"] .bg-emerald-300.text-emerald-950 {
+  color: #022c22 !important;
+}
+
+/* Opções longas não podem alargar o campo nem a página. */
+main label.grid:not([class*="grid-cols"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+main label > select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Tabelas longas rolam dentro da própria área, com o cabeçalho sempre visível. */
+.table-scroll {
+  max-height: calc(100dvh - 9rem);
+  overflow: auto;
+}
+
+.table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f8fafc;
+  box-shadow: 0 1px 0 #e2e8f0;
+}
+
+[data-theme="dark"] .table-scroll thead th {
+  background: #14201b;
+  box-shadow: 0 1px 0 #284138;
+}
+
+@media print {
+  .table-scroll {
+    max-height: none;
+    overflow: visible;
+  }
+}
