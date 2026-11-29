@@ -75,6 +75,7 @@ import {
 import { DimensionUpload } from "@/components/dimension-upload";
 import { FarmTransfers } from "@/components/farm-transfers";
 import { EmailRoutines } from "@/components/email-routines";
+import { Automations } from "@/components/automations";
 import { importWarnings } from "@/lib/import-parse";
 import {
   emptyDimensionBundle,
@@ -18085,6 +18086,7 @@ export default function Home() {
     content = (
       <section className="space-y-6">
         {settingsContent}
+        {currentUser?.role === "admin" ? <Automations /> : null}
         {currentUser?.role === "admin" ? (
           <EmailRoutines units={taskNuclei.filter((nucleus) => nucleus !== "Todos")} />
         ) : null}

@@ -245,6 +245,17 @@ Além da tela, os arquivos podem chegar por `POST /api/imports?name=<arquivo>&mo
 
 `IMPORT_TOKEN` é um texto aleatório de pelo menos 24 caracteres, cadastrado em **Production** na Vercel e no fluxo. Sem ele, a rota responde 503.
 
+#### Controle das automações
+
+Em **Configurações → Automação do SAP** (administradores) ficam a agenda da extração, o botão **Atualizar agora**, a pausa geral ou por fonte, a última consulta do Power Automate e o histórico de extrações e arquivos recebidos.
+
+O site não aciona o SAP diretamente: um fluxo de nuvem consulta `POST /api/automations?action=next` a cada 5 minutos (mesmo `IMPORT_TOKEN`). Quando a resposta traz `run: true`, o fluxo roda a extração no computador com SAP e informa o fim em `POST /api/automations?action=finish&runId=…&status=ok|erro`.
+
+- Cada horário da agenda roda uma vez (chave única por dia e horário) e vale por até 1 hora depois da hora marcada.
+- Só uma extração por vez; uma extração sem retorno em 2 horas passa a "Sem retorno" e libera a fila.
+- Com a automação pausada, nada começa e os arquivos recebidos não alteram a base.
+- Tabelas: `agronexus_automation_settings` e `agronexus_automation_events`. Regras da agenda em `api/_automation-schedule.js`.
+
 ## Motor de conciliação
 
 <p align="center">
