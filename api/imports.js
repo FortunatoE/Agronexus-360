@@ -11,6 +11,7 @@ import { readSection, writeSection } from "./_core.js";
 import { recordEvent, sourcePaused, tokenAuthorized } from "./_automations.js";
 import { importWarnings, parseImportWorkbook, sourceFromFileName } from "./_generated/import-parse.mjs";
 import { isManejoRequest, manejoHandler } from "./_manejo.js";
+import { isPlotBaseRequest, plotBaseHandler } from "./_plot-base.js";
 
 const maxBytes = 4_400_000;
 const actor = "Importação automática";
@@ -54,6 +55,7 @@ export default async function handler(request, response) {
   // Desenho de manejo (planilhas dos coordenadores) tem tratamento próprio.
   const route = new URL(request.url || "/", "http://localhost");
   if (isManejoRequest(request, route)) return manejoHandler(request, response, route);
+  if (isPlotBaseRequest(route)) return plotBaseHandler(request, response, route);
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
     return response.status(405).json({ error: "Método não permitido." });

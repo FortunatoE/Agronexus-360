@@ -77,6 +77,7 @@ import { FarmTransfers } from "@/components/farm-transfers";
 import { EmailRoutines } from "@/components/email-routines";
 import { Automations } from "@/components/automations";
 import { ManejoDesignView } from "@/components/manejo-design";
+import { PlotBaseView } from "@/components/plot-base";
 import { canSeePreview } from "@/lib/feature-access.mjs";
 import { importWarnings } from "@/lib/import-parse";
 import {
@@ -120,6 +121,7 @@ import {
   ClipboardCheck,
   Download,
   FileUp,
+  LandPlot,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -1250,6 +1252,7 @@ const nav = [
   ["Acompanhamento", ClipboardCheck],
   ["Execução", PackageSearch],
   ["Desenho de manejo", Layers],
+  ["Talhões e variedades", LandPlot],
   ["Importações", FileUp],
   ["Logística", Truck],
   ["Transferências", ArrowLeftRight],
@@ -3834,7 +3837,11 @@ export default function Home() {
   const isOperator = Boolean(currentUser && currentUser.role !== "admin");
   // Desenho de manejo em teste: só aparece para os usuários liberados.
   const canSeeManejo = canSeePreview("manejo", currentUser);
-  const visibleNav = useMemo(() => nav.filter(([label]) => label !== "Desenho de manejo" || canSeeManejo), [canSeeManejo]);
+  const canSeeVarieties = canSeePreview("variedades", currentUser);
+  const visibleNav = useMemo(
+    () => nav.filter(([label]) => (label !== "Desenho de manejo" || canSeeManejo) && (label !== "Talhões e variedades" || canSeeVarieties)),
+    [canSeeManejo, canSeeVarieties],
+  );
   const operatorNucleus = isOperator
     ? currentUser?.nucleus?.trim() || "__NUCLEO_NAO_DEFINIDO__"
     : "";
@@ -17555,6 +17562,15 @@ export default function Home() {
           </div>
         </section>
       </section>
+    );
+  }
+
+  // Base de talhões e variedades: editada na aplicação.
+  if (active === "Talhões e variedades") {
+    content = canSeeVarieties ? (
+      <PlotBaseView isAdmin={currentUser?.role === "admin"} />
+    ) : (
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
     );
   }
 

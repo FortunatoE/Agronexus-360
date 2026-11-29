@@ -33,6 +33,7 @@
 - [Arquitetura atual](#arquitetura-atual)
 - [Fontes de dados e importação](#fontes-de-dados-e-importação)
 - [Desenho de manejo](#desenho-de-manejo)
+- [Talhões e variedades](#talhões-e-variedades)
 - [Motor de conciliação](#motor-de-conciliação)
 - [Visões operacionais](#visões-operacionais)
 - [Logística de carregamento](#logística-de-carregamento)
@@ -267,6 +268,17 @@ Tela **Desenho de manejo** (menu Análise): o desenho a ser seguido por cultura 
 - **Exportação para Excel:** um manejo, a cultura ou tudo. Cada manejo vira uma aba no formato das planilhas (produtos × aplicações, total/ha, nº de aplicações e volume), mais as abas `Lista` (uma linha por produto × aplicação) e `Talhões`.
 - **Carga inicial:** os manejos vieram das planilhas dos coordenadores (MANEJO, HERBICIDA, FUNGICIDA, TS e SULCO, COUNTER), lidas por `lib/manejo-parse.ts` (formatos receita, por talhão e por variedade, reconhecidos pelos cabeçalhos). Cada manejo guarda a origem (arquivo e aba). As planilhas não são mais importadas, para não sobrescrever o que foi editado.
 - API em `/api/imports?kind=manejo` (GET lista e `&history=<id>`; POST `save` e `delete`), regras em `lib/manejo-model.ts`. Tabelas `agronexus_manejo_designs` e `agronexus_manejo_versions`.
+
+## Talhões e variedades
+
+Tela **Talhões e variedades** (menu Análise): a base que orienta o planejamento. Para cada talhão da safra, o sistema (ex.: SOJA + ALGODÃO), a variedade e a tecnologia da soja e da safrinha, STS, sementes por metro, núcleo e variedade BJ, datas de plantio e colheita, população e semente própria; mais o catálogo de variedades (padrão BE e BJ, cultura, tecnologia, sementes por metro ou população, STS e ciclo).
+
+> **Em teste na produção:** liberada só para os usuários de `previewAccess.variedades` em `lib/feature-access.mjs`.
+
+- **Editada na aplicação**, como um documento por safra com versões: cada gravação guarda autor, data, número de talhões e área; qualquer versão pode ser restaurada. Gravação feita sobre versão desatualizada é recusada. Talhão repetido, sem núcleo ou sem área e variedade repetida no catálogo são recusados.
+- Ao escolher a variedade de um talhão, tecnologia, STS e sementes por metro (ou população, na safrinha) são preenchidos pelo catálogo.
+- **Resumos** por variedade e tecnologia (soja e safrinha), sistema e núcleo. **Exportação para Excel** com as abas Talhões (colunas da planilha original), Variedades e os resumos.
+- Carga inicial a partir da planilha "GERAL - Base planejamento variedades" (abas PLANEJAMENTO e PREMISSA). Regras em `lib/plot-base.ts`; API em `/api/imports?kind=talhoes`; tabelas `agronexus_plot_bases` e `agronexus_plot_base_versions` (conteúdo comprimido).
 
 ## Motor de conciliação
 
