@@ -412,6 +412,27 @@ function commercialRoundedDistribution(months:ClosingDistribution,volume:number,
   });
   return result;
 }
+function commercialProportionalDistribution(
+  weights: ClosingDistribution,
+  volume: number,
+): ClosingDistribution {
+  const ordered = Object.entries(weights)
+    .filter(([, amount]) => Number.isFinite(amount) && amount > 0)
+    .sort(([left], [right]) => left.localeCompare(right));
+  const total = ordered.reduce((sum, [, amount]) => sum + amount, 0);
+  if (!total || volume <= 0) return {};
+  let allocated = 0;
+  return Object.fromEntries(
+    ordered.map(([key, amount], index) => {
+      const next =
+        index === ordered.length - 1
+          ? volume - allocated
+          : Number(((volume * amount) / total).toFixed(8));
+      allocated += next;
+      return [key, next];
+    }),
+  );
+}
 type CommercialCurrency = "" | "BRL" | "USD";
 type ClosingDeliveryDraft = { id: string; farm: string; month: string; volume: string };
 
@@ -484,6 +505,7 @@ type CommercialFarmDistributionGuidance = {
   firstUncoveredDate: Date | null;
   ready: boolean;
   remainder: number;
+  reason: string;
   rows: CommercialFarmDistributionSuggestion[];
   totalLiquidNeed: number;
   totalVolume: number;
@@ -4859,6 +4881,8 @@ export default function Home() {
         firstUncoveredDate: null,
         ready: false,
         remainder: 0,
+        reason:
+          "Informe produto, cultura e volume total para calcular a cobertura e o rateio entre as fazendas.",
         rows: [],
         totalLiquidNeed: 0,
         totalVolume,
@@ -4921,7 +4945,18 @@ export default function Home() {
         if (scheduledAt)
           scheduledNeeds.push({ amount, date: scheduledAt, nucleus });
       });
-      if (!farms.size) return unavailable;
+      if (!farms.size)
+        return {
+          ...unavailable,
+          reason:
+            "Não há planejamento conciliado para " +
+            closingDraft.product +
+            " em " +
+            closingDraft.cycle +
+            " / " +
+            closingDraft.culture +
+            ". Confira o ciclo e a cultura da distribuição.",
+        };
 
       // A área vem exclusivamente das linhas de Plantio sem adubo. Assim ela
       // não duplica cada operação do planejamento e permanece auditável.
@@ -5040,6 +5075,7 @@ export default function Home() {
         firstUncoveredDate,
         ready: true,
         remainder: Math.max(0, totalVolume - allocatedVolume),
+        reason: "",
         rows,
         totalLiquidNeed,
         totalVolume,
@@ -9802,13 +9838,50 @@ export default function Home() {
   function suggestFarmDeliveries() {
     const volume = closingDraftNumber(closingDraft.totalVolume);
     const size = commercialPackageSize(closingDraft.packaging, closingDraft.unit);
-    const farms = [...new Map(closingDeliveries
+    const draftProduct = productFor(
+      { Produto: closingDraft.product },
+      "planning",
+      dimensions,
+    );
+    const matchingSchedules = [...planningDistribution.entries()]
+      .filter(
+        ([key, schedule]) =>
+          key.split("|", 1)[0] === draftProduct.canonicalKey &&
+          normalizeMaterial(schedule.culture) ===
+            normalizeMaterial(closingDraft.culture),
+      )
+      .map(([, schedule]) => schedule);
+    const schedule =
+      selectedClosingSchedule ||
+      (matchingSchedules.length === 1 ? matchingSchedules[0] : undefined);
+    const manuallyChosenFarms = [...new Map(closingDeliveries
       .filter(({ farm }) => normalizeMaterial(farm))
       .map(({ farm }) => [normalizeMaterial(farm), farm.trim()])).values()];
-    if (!selectedClosingSchedule || !farms.length || size === null ||
-      volume === null || volume <= 0 || !commercialWholePackages(volume, size)) {
-      setClosingMessage("Importe o Planejamento e informe produto, fazendas, embalagem e volume em embalagens fechadas para usar a sugestão.");
+    const farms = manuallyChosenFarms.length
+      ? manuallyChosenFarms
+      : [...(schedule?.farmSchedules.values() || [])]
+          .filter((farm) => farm.planned > 0)
+          .map((farm) => farm.name);
+    if (!schedule || !farms.length || volume === null || volume <= 0) {
+      const availableCycles = [...new Set(matchingSchedules.map((item) => item.cycle))];
+      setClosingMessage(
+        availableCycles.length
+          ? "O produto está planejado em " +
+              availableCycles.join(" / ") +
+              ". Ajuste o ciclo da distribuição para sugerir as fazendas."
+          : "Não há planejamento conciliado para este produto e cultura. Confira o produto, a cultura e as dimensões antes de sugerir.",
+      );
       return;
+    }
+    const distribute = (weights: ClosingDistribution, requestedVolume: number) =>
+      size !== null && commercialWholePackages(requestedVolume, size)
+        ? commercialRoundedDistribution(weights, requestedVolume, size)
+        : commercialProportionalDistribution(weights, requestedVolume);
+    if (schedule !== selectedClosingSchedule) {
+      setClosingDraft((current) => ({
+        ...current,
+        cycle: schedule.cycle as CommercialClosing["cycle"],
+      }));
     }
 
     const assignedByFarm = new Map<string, number>();
@@ -9816,8 +9889,8 @@ export default function Home() {
       if (!line.volume.trim()) continue;
       const farmKey = normalizeMaterial(line.farm);
       const amount = closingDraftNumber(line.volume);
-      if (!farmKey || amount === null || amount <= 0 || !commercialWholePackages(amount, size)) {
-        setClosingMessage("Confira a fazenda e o volume em embalagens fechadas antes de calendarizar.");
+      if (!farmKey || amount === null || amount <= 0) {
+        setClosingMessage("Confira a fazenda e o volume antes de calendarizar.");
         return;
       }
       assignedByFarm.set(farmKey, (assignedByFarm.get(farmKey) || 0) + amount);
@@ -9832,17 +9905,17 @@ export default function Home() {
     const weights: ClosingDistribution = {};
     const scheduled: ClosingDistribution = {};
     for (const [index, farm] of farms.entries()) {
-      const schedule = selectedClosingSchedule.farmSchedules.get(normalizeMaterial(farm));
-      const months = Object.entries(schedule?.deliveryMonths || {});
+      const farmSchedule = schedule.farmSchedules.get(normalizeMaterial(farm));
+      const months = Object.entries(farmSchedule?.deliveryMonths || {});
       const dated = months.reduce((sum, [, amount]) => sum + amount, 0);
-      if (!schedule || dated <= 0 || months.some(([, amount]) => amount < 0) ||
-        Math.abs(dated - schedule.planned) > 0.000001) {
+      if (!farmSchedule || dated <= 0 || months.some(([, amount]) => amount < 0) ||
+        Math.abs(dated - farmSchedule.planned) > 0.000001) {
         setClosingMessage(`Não há demanda com datas completas para ${farm}. Revise o Planejamento ou preencha as entregas manualmente.`);
         return;
       }
       const quota = assignedByFarm.get(normalizeMaterial(farm));
       if (quota !== undefined) {
-        for (const [month, amount] of Object.entries(commercialRoundedDistribution(schedule.deliveryMonths, quota, size))) {
+        for (const [month, amount] of Object.entries(distribute(farmSchedule.deliveryMonths, quota))) {
           scheduled[`${month}|${index}`] = amount;
         }
       } else {
@@ -9850,7 +9923,7 @@ export default function Home() {
       }
     }
 
-    const distribution = assignedByFarm.size ? scheduled : commercialRoundedDistribution(weights, volume, size);
+    const distribution = assignedByFarm.size ? scheduled : distribute(weights, volume);
     const deliveries = Object.entries(distribution).sort(([left], [right]) => left.localeCompare(right)).map(([key, amount]) => {
       const [month, index] = key.split("|");
       return { id: taskId("entrega"), farm: farms[Number(index)], month, volume: closingDraftText(amount) };
@@ -12966,8 +13039,7 @@ export default function Home() {
                   </div>
                   {!commercialFarmDistributionGuidance.ready ? (
                     <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-500">
-                      Informe produto, cultura e volume total para calcular a
-                      cobertura e o rateio entre as fazendas.
+                      {commercialFarmDistributionGuidance.reason}
                     </p>
                   ) : (
                     <>
