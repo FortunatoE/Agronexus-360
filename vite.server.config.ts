@@ -20,7 +20,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         "email-routines": "lib/email-routines.ts",
-        "import-parse": "lib/import-parse.ts",
+        "import-parse": "lib/import-parse.ts", "manejo-parse": "lib/manejo-parse.ts",
       },
       // O xlsx vem do node_modules da função, sem ser copiado para cá.
       external: ["xlsx"],

@@ -4,11 +4,13 @@
 // POST /api/imports?name=<arquivo>&modified=<data ISO opcional>
 // Authorization: Bearer <IMPORT_TOKEN>
 // Corpo: o conteúdo binário do arquivo .xlsx.
+// Planilhas do desenho de manejo seguem para ./_manejo.js.
 import { createHash, randomBytes } from "node:crypto";
 import * as XLSX from "xlsx";
 import { readSection, writeSection } from "./_core.js";
 import { recordEvent, sourcePaused, tokenAuthorized } from "./_automations.js";
 import { importWarnings, parseImportWorkbook, sourceFromFileName } from "./_generated/import-parse.mjs";
+import { isManejoRequest, manejoHandler } from "./_manejo.js";
 
 const maxBytes = 4_400_000;
 const actor = "Importação automática";
@@ -49,6 +51,9 @@ const newId = (prefix) => `${prefix}-${Date.now()}-${randomBytes(3).toString("he
 
 export default async function handler(request, response) {
   response.setHeader("Cache-Control", "no-store");
+  // Desenho de manejo (planilhas dos coordenadores) tem tratamento próprio.
+  const route = new URL(request.url || "/", "http://localhost");
+  if (isManejoRequest(request, route)) return manejoHandler(request, response, route);
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
     return response.status(405).json({ error: "Método não permitido." });

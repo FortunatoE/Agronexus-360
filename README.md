@@ -32,6 +32,7 @@
 - [Capacidades da plataforma](#capacidades-da-plataforma)
 - [Arquitetura atual](#arquitetura-atual)
 - [Fontes de dados e importação](#fontes-de-dados-e-importação)
+- [Desenho de manejo](#desenho-de-manejo)
 - [Motor de conciliação](#motor-de-conciliação)
 - [Visões operacionais](#visões-operacionais)
 - [Logística de carregamento](#logística-de-carregamento)
@@ -255,6 +256,21 @@ O site não aciona o SAP diretamente: um fluxo de nuvem consulta `POST /api/auto
 - Só uma extração por vez; uma extração sem retorno em 2 horas passa a "Sem retorno" e libera a fila.
 - Com a automação pausada, nada começa e os arquivos recebidos não alteram a base.
 - Tabelas: `agronexus_automation_settings` e `agronexus_automation_events`. Regras da agenda em `api/_automation-schedule.js`.
+
+## Desenho de manejo
+
+Tela **Desenho de manejo** (menu Análise): o desenho a ser seguido por cultura e grupo, lido das planilhas dos coordenadores (MANEJO SOJA, HERBICIDA SOJA, FUNGICIDA ALGODAO, TS e SULCO, COUNTER…). **Não se relaciona com o planejamento importado**: o planejamento do SAP é o lançamento desse desenho.
+
+> **Em teste na produção:** a tela e a rota só respondem aos usuários listados em `lib/feature-access.mjs` (pelo nome exibido ou login); os demais não veem o item no menu e recebem 403 na API. O envio pelo Power Automate (token) continua aceito.
+
+- Navegação: cultura → grupo de produto → manejo; grade com produtos nas linhas e aplicações (com DAE) nas colunas, total por hectare, número de aplicações e volume (dose × área) quando o arquivo informa os talhões.
+- Três formatos reconhecidos pelos cabeçalhos, não por posição fixa (`lib/manejo-parse.ts`):
+  - **receita**: `GRUPO | PRODUTO | … | APLIC. 01…`, com o DAE na linha de cima; a aba `PLANEJAMENTO` com colunas `AREA <nome>` define os talhões das variantes (ex.: Aphelenchoides, regenerativa);
+  - **por talhão**: `NUCLEO | FAZENDA | TL | AREA | …` e produtos, com a etapa e o DAE nas linhas de cima; talhões com as mesmas doses formam uma variante; a aba `PREMISSA` traduz a coluna no nome do produto;
+  - **por variedade**: `VARIEDADE | TEC` e produtos marcados com "X", com dose e etapa nas linhas de cima;
+  - além de TS/biológicos (dose por 100 kg de semente e no sulco).
+- Importação: botão na tela (administradores) ou pelo Power Automate na mesma rota `POST /api/imports?name=…` (o nome do arquivo começa com MANEJO, HERBICIDA, FUNGICIDA, TS e SULCO ou COUNTER). Arquivo idêntico é ignorado; reimportar substitui o anterior. Leitura (`GET /api/imports?kind=manejo`) para qualquer usuário logado.
+- Tabela: `agronexus_manejo_files` (um registro por arquivo, com os manejos já lidos).
 
 ## Motor de conciliação
 

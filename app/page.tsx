@@ -76,6 +76,8 @@ import { DimensionUpload } from "@/components/dimension-upload";
 import { FarmTransfers } from "@/components/farm-transfers";
 import { EmailRoutines } from "@/components/email-routines";
 import { Automations } from "@/components/automations";
+import { ManejoDesignView } from "@/components/manejo-design";
+import { canSeePreview } from "@/lib/feature-access.mjs";
 import { importWarnings } from "@/lib/import-parse";
 import {
   emptyDimensionBundle,
@@ -118,6 +120,7 @@ import {
   ClipboardCheck,
   Download,
   FileUp,
+  Layers,
   LayoutDashboard,
   LogOut,
   Moon,
@@ -1246,6 +1249,7 @@ const nav = [
   ["Calendarização", CalendarDays],
   ["Acompanhamento", ClipboardCheck],
   ["Execução", PackageSearch],
+  ["Desenho de manejo", Layers],
   ["Importações", FileUp],
   ["Logística", Truck],
   ["Transferências", ArrowLeftRight],
@@ -2902,6 +2906,7 @@ function LoginScreen({
 function Navigation({
   active,
   alertCount,
+  items,
   lastUpdatedAt,
   onSelect,
   onSignOut,
@@ -2911,6 +2916,7 @@ function Navigation({
 }: {
   active: string;
   alertCount: number;
+  items: readonly (typeof nav)[number][];
   lastUpdatedAt?: string;
   onSelect: (value: string) => void;
   onSignOut: () => void;
@@ -2948,9 +2954,9 @@ function Navigation({
           ANÁLISE
         </p>
         <div className="space-y-0.5">
-          {nav.map(([label, Icon], index) => (
+          {items.map(([label, Icon]) => (
             <Fragment key={label}>
-              {index === 4 ? (
+              {label === "Importações" ? (
                 <p className="px-3 pb-1 pt-3 text-[10px] font-bold tracking-[.12em] text-emerald-300">
                   GESTÃO
                 </p>
@@ -3826,6 +3832,9 @@ export default function Home() {
   // O valor sentinela não existe em nenhuma fonte e, portanto, resulta em visão vazia
   // até que o administrador defina o núcleo do usuário.
   const isOperator = Boolean(currentUser && currentUser.role !== "admin");
+  // Desenho de manejo em teste: só aparece para os usuários liberados.
+  const canSeeManejo = canSeePreview("manejo", currentUser);
+  const visibleNav = useMemo(() => nav.filter(([label]) => label !== "Desenho de manejo" || canSeeManejo), [canSeeManejo]);
   const operatorNucleus = isOperator
     ? currentUser?.nucleus?.trim() || "__NUCLEO_NAO_DEFINIDO__"
     : "";
@@ -17549,6 +17558,15 @@ export default function Home() {
     );
   }
 
+  // Desenho de manejo: tela própria, independente do planejamento importado.
+  if (active === "Desenho de manejo") {
+    content = canSeeManejo ? (
+      <ManejoDesignView isAdmin={currentUser?.role === "admin"} />
+    ) : (
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
+    );
+  }
+
   if (active === "Configurações") {
     content = (
       <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -18505,6 +18523,7 @@ export default function Home() {
       <Navigation
         active={active}
         alertCount={operationalAlerts.length + farol.alert}
+        items={visibleNav}
         lastUpdatedAt={latestDataUpdate}
         onSelect={setActive}
         onSignOut={() => void signOut()}
@@ -18689,7 +18708,7 @@ export default function Home() {
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              {nav.map(([label, Icon]) => (
+              {visibleNav.map(([label, Icon]) => (
                 <button
                   className={cn(
                     "flex min-h-12 items-center gap-3 rounded-xl border px-3 text-left text-sm font-bold",
