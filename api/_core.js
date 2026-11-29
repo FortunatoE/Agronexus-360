@@ -8,7 +8,7 @@ import { sapItemHeaders, sapLotHeaders, sapOrderHeaders, sapTransitDestinationHe
 const scrypt = promisify(scryptCallback);
 let schemaReady;
 
-function sql() {
+export function sql() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL não está configurada.");
   return neon(process.env.DATABASE_URL);
 }

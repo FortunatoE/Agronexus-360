@@ -22,3 +22,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build:vercel
+      # As funções em api/ usam um arquivo gerado a partir de lib/. Ele precisa
+      # estar atualizado no commit (rode `npm run build:server` antes).
+      - run: npm run build:server
+      - run: git diff --exit-code -- api/_generated

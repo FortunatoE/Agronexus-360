@@ -35,5 +35,19 @@
         }
       ]
     }
-  ]
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/routines",
+      "schedule": "0 10 * * *"
+    }
+  ],
+  "functions": {
+    "api/cron/routines.js": {
+      "maxDuration": 60
+    },
+    "api/routines.js": {
+      "maxDuration": 60
+    }
+  }
 }

@@ -37,6 +37,7 @@
 - [Logística de carregamento](#logística-de-carregamento)
 - [Fechamentos comerciais](#fechamentos-comerciais)
 - [Segurança, perfis e persistência](#segurança-perfis-e-persistência)
+- [Rotinas de e-mail](#rotinas-de-e-mail)
 - [Como executar](#como-executar-localmente)
 - [Testes](#testes)
 - [Operação e publicação](#operação-e-publicação)
@@ -158,15 +159,21 @@ Agronexus-360/
 │   ├── users.js                    # Administração de usuários
 │   ├── workspace.js                # Leitura/gravação da base central com permissões
 │   ├── transfers.js                # Transferências entre fazendas
+│   ├── routines.js                 # Rotinas de e-mail (administração, prévia e teste)
+│   ├── cron/routines.js            # Execução diária pelo agendamento da Vercel
+│   ├── _routines.js                # Armazenamento, histórico e envio das rotinas
+│   ├── _generated/                 # Regras das rotinas compiladas de lib/ (não editar)
 │   ├── resolve-map.js              # Resolve links Google Maps para rota utilizável
 │   └── send-alert.js               # Integração de alerta por e-mail quando configurada
-├── components/                      # Fechamentos, transferências e importação de dimensões
+├── components/                      # Fechamentos, transferências, rotinas de e-mail e dimensões
 ├── lib/
 │   ├── reconciliation.ts           # WBS, núcleo, saldo, trânsito e reconciliação
 │   ├── material-dimension.ts       # Material padrão, ativo, grupo, subgrupo e fator
 │   ├── operational-normalization.ts # Normalização e leitura tolerante de campos
 │   ├── execution-indicators.ts     # Execução por grupo e regras de dose e impacto
 │   ├── commercial-allocation.ts    # Saldo a faturar e rateio por fazenda
+│   ├── pending-signals.ts          # Pedidos pendentes (tela e rotinas)
+│   ├── email-routines.ts           # Montagem dos e-mails das rotinas
 │   ├── commercial-closings.ts      # Resolução e visão dos fechamentos
 │   ├── data-freshness.ts           # Idade da base
 │   ├── merchandise-group.ts        # Padronização do grupo de mercadorias
@@ -509,6 +516,37 @@ O administrador pode criar, editar e excluir usuários. A aplicação impede rem
 - Cada seção é compactada antes de ser gravada e descompactada em worker no navegador.
 - Somente as seções alteradas são enviadas.
 - A tela de carregamento existe para aguardar dados sem bloquear a interface durante parsing, reconciliação e renderização.
+
+## Rotinas de e-mail
+
+Em **Configurações → Rotinas de e-mail**, o administrador cadastra envios automáticos das pendências para as unidades:
+
+| Tipo | Conteúdo | Parâmetro |
+| --- | --- | --- |
+| Pedidos atrasados | O mesmo e-mail de "Controle de pedidos" de Tarefas, por núcleo. | Atraso mínimo em dias. |
+| Materiais em trânsito | Pedidos da MB5T pendentes de aceite, um e-mail por centro de destino. | — |
+| Tarefas abertas | Tarefas não concluídas do núcleo, com prazo e responsável. | Vencendo em até N dias (sem prazo também entram). |
+
+- Cada rotina escolhe os dias da semana e as unidades. Os destinatários vêm de **E-mails por núcleo**, e a cópia padrão vai em todos.
+- O agendamento da Vercel (`crons` em `vercel.json`) roda **uma vez por dia, às 10:00 UTC (06:00 em Cuiabá)**. No plano gratuito, a execução pode ocorrer em qualquer momento dessa hora.
+- Unidade sem pendências não recebe e-mail. Unidade sem destinatário aparece na prévia e no histórico.
+- Cada rotina envia no máximo uma vez por dia e unidade, mesmo com **Enviar agora** e o agendamento no mesmo dia.
+- Só são aceitos destinatários dos domínios em `EMAIL_ALLOWED_DOMAINS`; os demais são ignorados e registrados.
+- A **prévia** mostra os e-mails exatamente como sairiam, sem enviar. O **teste** manda o primeiro e-mail só para o endereço informado.
+- Toda execução fica no **histórico de envios**.
+
+### Configuração na Vercel
+
+| Variável | Uso |
+| --- | --- |
+| `RESEND_API_KEY` | Chave do Resend (já usada pela plataforma). |
+| `EMAIL_FROM` | Remetente, por exemplo `AgroNexus <avisos@seudominio.com.br>`. O domínio precisa estar **verificado no Resend**. Sem ela, nada é enviado. |
+| `CRON_SECRET` | Texto aleatório longo. A Vercel o envia ao chamar o agendamento; sem ele, o agendamento é recusado. |
+| `EMAIL_ALLOWED_DOMAINS` | Domínios aceitos como destinatário, separados por vírgula. Padrão: `agroboaesperanca.com.br`. |
+| `EMAIL_REPLY_TO` | Opcional: endereço que recebe as respostas. |
+| `ROUTINES_TIMEZONE` | Opcional: fuso usado para "hoje" e o dia da semana. Padrão: `America/Cuiaba`. |
+
+As regras ficam em `lib/email-routines.ts`. As funções em `api/` usam a versão compilada em `api/_generated/`: depois de alterar `lib/`, rode `npm run build:server` e inclua o arquivo gerado no commit. A verificação do GitHub falha se ele estiver desatualizado.
 
 ## Como executar localmente
 
