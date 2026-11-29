@@ -47,7 +47,6 @@ export const plotColumns: { key: keyof BasePlot; label: string; group: "Talhão"
   { key: "prevTech", label: "TEC", group: "Safra anterior", kind: "text" },
   { key: "soy", label: "SOJA", group: "Soja", kind: "text" },
   { key: "soyManejo", label: "MANEJO SOJA", group: "Soja", kind: "text" },
-  { key: "nucleusBJ", label: "NUCLEO BJ", group: "Soja", kind: "text" },
   { key: "varietyBJ", label: "VARIEDADE BJ", group: "Soja", kind: "text" },
   { key: "seedsPerMeter", label: "SEM / M", group: "Soja", kind: "number" },
   { key: "sts", label: "STS?", group: "Soja", kind: "bool" },
@@ -191,4 +190,29 @@ export function varietyExportRows(base: PlotBase) {
     "STS?": yesNoText(variety.sts),
     CICLO: variety.cycle ?? "",
   }));
+}
+
+// Divisões de talhão: "AV-18B" é a 2ª divisão de "AV-18", "BE-13C" a 3ª de "BE-13".
+// O talhão sem letra é a 1ª divisão. Um talhão pode estar dividido na safra e não na safrinha.
+export function divisionRoot(code: string) {
+  const match = String(code ?? "").trim().match(/^(.*\d)([A-Z])$/i);
+  return match ? match[1] : String(code ?? "").trim();
+}
+
+export function groupDivisions<T extends Pick<BasePlot, "plot">>(plots: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const plot of plots) {
+    const root = divisionRoot(plot.plot).toUpperCase();
+    groups.set(root, [...(groups.get(root) || []), plot]);
+  }
+  return [...groups.entries()].map(([root, list]) => ({
+    root: list.find((plot) => plot.plot.trim().toUpperCase() === root)?.plot ?? divisionRoot(list[0].plot),
+    plots: [...list].sort((a, b) => a.plot.localeCompare(b.plot, "pt-BR", { numeric: true })),
+  }));
+}
+
+// Valor de um campo para o talhão inteiro: o comum a todas as divisões, ou null quando diferem.
+export function commonValue<K extends keyof BasePlot>(plots: BasePlot[], key: K): BasePlot[K] | null | undefined {
+  const values = [...new Set(plots.map((plot) => JSON.stringify(plot[key] ?? null)))];
+  return values.length === 1 ? (JSON.parse(values[0]) as BasePlot[K]) : undefined;
 }

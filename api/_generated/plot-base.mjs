@@ -68,12 +68,6 @@ var plotColumns = [
 		kind: "text"
 	},
 	{
-		key: "nucleusBJ",
-		label: "NUCLEO BJ",
-		group: "Soja",
-		kind: "text"
-	},
-	{
 		key: "varietyBJ",
 		label: "VARIEDADE BJ",
 		group: "Soja",
@@ -268,5 +262,24 @@ function varietyExportRows(base) {
 		CICLO: variety.cycle ?? ""
 	}));
 }
+function divisionRoot(code) {
+	const match = String(code ?? "").trim().match(/^(.*\d)([A-Z])$/i);
+	return match ? match[1] : String(code ?? "").trim();
+}
+function groupDivisions(plots) {
+	const groups = /* @__PURE__ */ new Map();
+	for (const plot of plots) {
+		const root = divisionRoot(plot.plot).toUpperCase();
+		groups.set(root, [...groups.get(root) || [], plot]);
+	}
+	return [...groups.entries()].map(([root, list]) => ({
+		root: list.find((plot) => plot.plot.trim().toUpperCase() === root)?.plot ?? divisionRoot(list[0].plot),
+		plots: [...list].sort((a, b) => a.plot.localeCompare(b.plot, "pt-BR", { numeric: true }))
+	}));
+}
+function commonValue(plots, key) {
+	const values = [...new Set(plots.map((plot) => JSON.stringify(plot[key] ?? null)))];
+	return values.length === 1 ? JSON.parse(values[0]) : void 0;
+}
 //#endregion
-export { PlotBaseValidationError, findVariety, normalizeBase, normalizePlot, normalizeVariety, plotColumns, plotExportRows, summarize, varietyExportRows };
+export { PlotBaseValidationError, commonValue, divisionRoot, findVariety, groupDivisions, normalizeBase, normalizePlot, normalizeVariety, plotColumns, plotExportRows, summarize, varietyExportRows };

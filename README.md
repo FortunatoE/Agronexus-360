@@ -277,6 +277,8 @@ Tela **Talhões e variedades** (menu Planejamento): a base que orienta o planeja
 > **Em teste na produção:** liberada só para os usuários de `previewAccess.variedades` em `lib/feature-access.mjs`.
 
 - **Editada na aplicação**, como um documento por safra com versões: cada gravação guarda autor, data, número de talhões e área; qualquer versão pode ser restaurada. Gravação feita sobre versão desatualizada é recusada. Talhão repetido, sem núcleo ou sem área e variedade repetida no catálogo são recusados.
+- **Divisões:** talhões com letra no fim são divisões do original (AV-18B é a 2ª divisão de AV-18; BE-13C a 3ª de BE-13). A tabela mostra o talhão com a área somada e os campos comuns ("vários" quando as divisões diferem, por exemplo dividido na safra e não na safrinha); o botão (+) abre as divisões. Colunas podem ser ocultadas (escolha guardada no navegador).
+- No resumo de soja por tecnologia, a opção "Ver % de SEM. BE" mostra a área e o percentual de semente própria (Sim/Não) por tecnologia.
 - Ao escolher a variedade de um talhão, tecnologia, STS e sementes por metro (ou população, na safrinha) são preenchidos pelo catálogo.
 - **Resumos** por variedade e tecnologia (soja e safrinha), sistema e núcleo. **Exportação para Excel** com as abas Talhões (colunas da planilha original), Variedades e os resumos.
 - Carga inicial a partir da planilha "GERAL - Base planejamento variedades" (abas PLANEJAMENTO e PREMISSA). Regras em `lib/plot-base.ts`; API em `/api/imports?kind=talhoes`; tabelas `agronexus_plot_bases` e `agronexus_plot_base_versions` (conteúdo comprimido).

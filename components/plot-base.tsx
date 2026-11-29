@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  commonValue,
   findVariety,
+  groupDivisions,
   plotColumns,
   plotExportRows,
   summarize,
@@ -21,6 +23,8 @@ const shortDate = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-d
 const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 const input = "w-full min-w-0 rounded-md border border-slate-300 px-1.5 py-0.5 text-xs";
+const hiddenColumnsKey = "agronexus:talhoes:colunas-ocultas";
+const seasonTitle: Record<string, string> = { Soja: "Safra", Safrinha: "Safrinha" };
 const groupColors: Record<string, string> = { Talhão: "bg-slate-100", Soja: "bg-emerald-50", Safrinha: "bg-amber-50", "Safra anterior": "bg-slate-50" };
 const widths: Partial<Record<keyof BasePlot, string>> = { soyManejo: "w-40", nucleus: "w-20", farm: "w-32", plot: "w-20", area: "w-16", system: "w-36", soy: "w-48", safrinha: "w-40", prevSoy: "w-44", prevSafrinha: "w-40", varietyBJ: "w-44", plantingDate: "w-28", harvestDate: "w-28" };
 
@@ -72,7 +76,19 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   const [farm, setFarm] = useState("");
   const [system, setSystem] = useState("");
   const [search, setSearch] = useState("");
-  const [showPrevious, setShowPrevious] = useState(false);
+  // Colunas ocultas (guardadas neste navegador); a safra anterior começa oculta.
+  const [hidden, setHidden] = useState<Set<keyof BasePlot>>(() => {
+    const fallback = new Set(plotColumns.filter((column) => column.group === "Safra anterior").map((column) => column.key));
+    if (typeof window === "undefined") return fallback;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(hiddenColumnsKey) || "null") as string[] | null;
+      return saved ? new Set(saved.filter((key) => plotColumns.some((column) => column.key === key)) as (keyof BasePlot)[]) : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [showSeedBE, setShowSeedBE] = useState(false);
   const [versions, setVersions] = useState<Version[] | null>(null);
   const newPlots = useRef(0);
 
@@ -95,7 +111,34 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   const visible = plots.filter((plot) =>
     (!nucleus || plot.nucleus === nucleus) && (!farm || plot.farm === farm) && (!system || plot.system === system) &&
     (!term || [plot.plot, plot.farm, plot.soy, plot.safrinha, plot.soyTech, plot.safrinhaTech].join(" ").toLocaleLowerCase("pt-BR").includes(term)));
-  const columns = plotColumns.filter((column) => showPrevious || column.group !== "Safra anterior");
+  const columns = plotColumns.filter((column) => column.key === "plot" || !hidden.has(column.key));
+  const groups = groupDivisions(visible);
+  const divided = groups.filter((group) => group.plots.length > 1);
+  const toggleHidden = (key: keyof BasePlot) => {
+    const next = new Set(hidden);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setHidden(next);
+    try {
+      window.localStorage.setItem(hiddenColumnsKey, JSON.stringify([...next]));
+    } catch {
+      // armazenamento indisponível: vale só nesta visita
+    }
+  };
+  const resetHidden = (keys: (keyof BasePlot)[]) => {
+    setHidden(new Set(keys));
+    try {
+      window.localStorage.setItem(hiddenColumnsKey, JSON.stringify(keys));
+    } catch {
+      // armazenamento indisponível
+    }
+  };
+  const toggleExpanded = (root: string) => {
+    const next = new Set(expanded);
+    if (next.has(root)) next.delete(root);
+    else next.add(root);
+    setExpanded(next);
+  };
   const totalArea = visible.reduce((sum, plot) => sum + plot.area, 0);
 
   async function reload() {
@@ -176,6 +219,24 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
     return <input aria-label={`${column.label} ${plot.plot}`} className={input} list={column.key === "system" ? "sistemas" : column.key === "nucleus" || column.key === "nucleusBJ" ? "nucleos" : column.key === "soyManejo" ? "manejos-soja" : undefined} onChange={(event) => setPlot(plot.id, { [column.key]: event.target.value } as Partial<BasePlot>)} value={value as string} />;
   };
 
+  const summaryCell = (list: BasePlot[], column: (typeof plotColumns)[number]) => {
+    if (column.key === "area") return decimal.format(list.reduce((sum, plot) => sum + plot.area, 0));
+    const value = commonValue(list, column.key);
+    if (value === undefined) return <span className="italic text-slate-400">vários</span>;
+    return display({ ...list[0], [column.key]: value } as BasePlot, column);
+  };
+  const row = (plot: BasePlot, child = false) => (
+    <tr className={child ? "bg-slate-50/70" : undefined} key={plot.id}>
+      {columns.map((column) => (
+        <td className={`${draft ? `${widths[column.key] || "w-16"} px-1 py-0.5` : "whitespace-nowrap px-2 py-1"} ${column.kind === "number" && !draft ? "text-right tabular-nums" : ""} ${column.key === "plot" ? `sticky left-0 z-10 font-semibold ${child ? "bg-slate-50" : "bg-white"}` : ""}`} key={column.key}>
+          {column.key === "plot" && child && !draft ? <span className="pl-5 text-slate-400">↳ </span> : null}
+          {cell(plot, column)}
+        </td>
+      ))}
+      {draft ? <td className="px-1"><button aria-label={`Remover talhão ${plot.plot}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => setDraft({ ...draft, plots: draft.plots.filter((item) => item.id !== plot.id) })} type="button">×</button></td> : null}
+    </tr>
+  );
+
   if (base === undefined && !error) return <p className="text-sm text-slate-500">Carregando…</p>;
 
   return (
@@ -227,7 +288,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
           ))}
 
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Visão">
-            {([["talhoes", `Talhões (${plots.length})`], ["resumo", "Resumo"], ["catalogo", `Catálogo de variedades (${current.varieties.length})`]] as [Tab, string][]).map(([key, label]) => (
+            {([["talhoes", `Talhões (${groupDivisions(plots).length})`], ["resumo", "Resumo"], ["catalogo", `Catálogo de variedades (${current.varieties.length})`]] as [Tab, string][]).map(([key, label]) => (
               <button aria-selected={tab === key} className={`rounded-xl px-4 py-2 text-sm font-bold ${tab === key ? "bg-emerald-800 text-white" : "border border-slate-300 bg-white text-slate-700"}`} key={key} onClick={() => setTab(key)} role="tab" type="button">{label}</button>
             ))}
           </div>
@@ -239,15 +300,41 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
                 <label className="grid gap-1 text-xs font-semibold">Fazenda<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setFarm(event.target.value)} value={farm}><option value="">Todas</option>{farms.map((item) => <option key={item}>{item}</option>)}</select></label>
                 <label className="grid gap-1 text-xs font-semibold">Sistema<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setSystem(event.target.value)} value={system}><option value="">Todos</option>{systems.map((item) => <option key={item}>{item}</option>)}</select></label>
                 <label className="grid gap-1 text-xs font-semibold">Buscar<input className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setSearch(event.target.value)} placeholder="Talhão, variedade, tecnologia" value={search} /></label>
-                <label className="flex items-center gap-1.5 pb-1.5 text-sm"><input checked={showPrevious} onChange={(event) => setShowPrevious(event.target.checked)} type="checkbox" />Mostrar safra anterior</label>
-                <span className="ml-auto pb-1.5 text-sm text-slate-600">{visible.length} talhões · {whole.format(totalArea)} ha</span>
+                <details className="relative pb-1">
+                  <summary className="cursor-pointer list-none rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold">Colunas{hidden.size ? ` (${hidden.size} ocultas)` : ""}</summary>
+                  <div className="absolute z-30 mt-1 w-[520px] max-w-[85vw] rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {[...new Set(plotColumns.map((column) => column.group))].map((group) => (
+                        <fieldset key={group}>
+                          <legend className="text-xs font-bold uppercase text-slate-500">{seasonTitle[group] ? `${seasonTitle[group]} ${current.season}` : group}</legend>
+                          {plotColumns.filter((column) => column.group === group).map((column) => (
+                            <label className="flex items-center gap-1.5 py-0.5 text-sm" key={column.key}>
+                              <input checked={column.key === "plot" || !hidden.has(column.key)} disabled={column.key === "plot"} onChange={() => toggleHidden(column.key)} type="checkbox" />
+                              {column.label}
+                            </label>
+                          ))}
+                        </fieldset>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex gap-2 border-t border-slate-100 pt-2">
+                      <button className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold" onClick={() => resetHidden([])} type="button">Mostrar todas</button>
+                      <button className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold" onClick={() => resetHidden(plotColumns.filter((column) => column.group === "Safra anterior").map((column) => column.key))} type="button">Padrão</button>
+                    </div>
+                  </div>
+                </details>
+                {divided.length ? (
+                  <button className="mb-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => setExpanded(expanded.size ? new Set() : new Set(divided.map((group) => group.root)))} type="button">
+                    {expanded.size ? "Recolher divisões" : "Abrir todas as divisões"}
+                  </button>
+                ) : null}
+                <span className="ml-auto pb-1.5 text-sm text-slate-600">{groups.length} talhões · {visible.length} registros{divided.length ? ` (${divided.length} divididos)` : ""} · {whole.format(totalArea)} ha</span>
               </div>
               <div className="mt-3 max-h-[640px] overflow-auto rounded-xl border border-slate-200">
                 <table className="text-xs">
                   <thead className="sticky top-0 z-20 text-[11px] uppercase text-slate-600">
                     <tr>
                       {[...new Set(columns.map((column) => column.group))].map((group) => (
-                        <th className={`border-b border-slate-200 px-2 py-1 text-left font-bold ${groupColors[group]}`} colSpan={columns.filter((column) => column.group === group).length} key={group}>{group === "Soja" || group === "Safrinha" ? `${group} ${current.season}` : group}</th>
+                        <th className={`border-b border-slate-200 px-2 py-1 text-left font-bold ${groupColors[group]}`} colSpan={columns.filter((column) => column.group === group).length} key={group}>{seasonTitle[group] ? `${seasonTitle[group]} ${current.season}` : group}</th>
                       ))}
                       {draft ? <th className="bg-white" /> : null}
                     </tr>
@@ -259,16 +346,27 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {visible.map((plot) => (
-                      <tr key={plot.id}>
-                        {columns.map((column) => (
-                          <td className={`${draft ? `${widths[column.key] || "w-16"} px-1 py-0.5` : "whitespace-nowrap px-2 py-1"} ${column.kind === "number" && !draft ? "text-right tabular-nums" : ""} ${column.key === "plot" ? "sticky left-0 z-10 bg-white font-semibold" : ""}`} key={column.key}>
-                            {cell(plot, column)}
-                          </td>
-                        ))}
-                        {draft ? <td className="px-1"><button aria-label={`Remover talhão ${plot.plot}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => setDraft({ ...draft, plots: draft.plots.filter((item) => item.id !== plot.id) })} type="button">×</button></td> : null}
-                      </tr>
-                    ))}
+                    {groups.map((group) => {
+                      if (group.plots.length === 1) return row(group.plots[0]);
+                      const open = expanded.has(group.root);
+                      return [
+                        <tr className="bg-emerald-50/40" key={`grupo-${group.root}`}>
+                          {columns.map((column) => (
+                            <td className={`whitespace-nowrap px-2 py-1 ${column.kind === "number" ? "text-right tabular-nums" : ""} ${column.key === "plot" ? "sticky left-0 z-10 bg-emerald-50 font-semibold" : ""}`} key={column.key}>
+                              {column.key === "plot" ? (
+                                <button aria-expanded={open} aria-label={`${open ? "Ocultar" : "Ver"} divisões de ${group.root}`} className="inline-flex items-center gap-1.5 text-left" onClick={() => toggleExpanded(group.root)} type="button">
+                                  <span className="grid h-4 w-4 place-items-center rounded border border-emerald-700 text-[11px] leading-none text-emerald-800">{open ? "−" : "+"}</span>
+                                  {group.root}
+                                  <span className="text-[10px] font-normal text-slate-500">{group.plots.length} divisões</span>
+                                </button>
+                              ) : summaryCell(group.plots, column)}
+                            </td>
+                          ))}
+                          {draft ? <td className="bg-emerald-50/40" /> : null}
+                        </tr>,
+                        ...(open ? group.plots.map((plot) => row(plot, true)) : []),
+                      ];
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -297,6 +395,12 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
                         ))}
                       </tbody>
                     </table>
+                    {title === "Soja por tecnologia" ? (
+                      <div className="mt-3 border-t border-slate-100 pt-2">
+                        <button aria-expanded={showSeedBE} className="text-sm font-semibold text-emerald-800" onClick={() => setShowSeedBE(!showSeedBE)} type="button">{showSeedBE ? "Ocultar % de SEM. BE" : "Ver % de SEM. BE"}</button>
+                        {showSeedBE ? <SeedBETable plots={plots} /> : null}
+                      </div>
+                    ) : null}
                   </section>
                 );
               })}
@@ -351,5 +455,34 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
         </>
       ) : null}
     </section>
+  );
+}
+
+// SEM. BE (semente própria) por tecnologia da soja: área e % em Sim e Não.
+function SeedBETable({ plots }: { plots: BasePlot[] }) {
+  const techs = summarize(plots, (plot) => plot.soyTech).map((row) => row.label);
+  const lines = [...techs, "Total"].map((tech) => {
+    const list = tech === "Total" ? plots : plots.filter((plot) => (plot.soyTech || "—") === tech);
+    const yes = list.filter((plot) => plot.ownSeed).reduce((sum, plot) => sum + plot.area, 0);
+    const total = list.reduce((sum, plot) => sum + plot.area, 0);
+    return { tech, yes, no: total - yes, total };
+  });
+  return (
+    <table className="mt-2 w-full text-sm" aria-label="SEM. BE por tecnologia">
+      <thead className="text-xs uppercase text-slate-500">
+        <tr><th className="py-1 text-left">Tecnologia</th><th className="py-1 text-right">Sim (ha)</th><th className="py-1 text-right">% Sim</th><th className="py-1 text-right">Não (ha)</th><th className="py-1 text-right">% Não</th></tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        {lines.map((line) => (
+          <tr className={line.tech === "Total" ? "font-semibold" : undefined} key={line.tech}>
+            <td className="py-1">{line.tech}</td>
+            <td className="py-1 text-right tabular-nums">{whole.format(line.yes)}</td>
+            <td className="py-1 text-right tabular-nums">{line.total ? decimal.format((line.yes / line.total) * 100) : "—"}%</td>
+            <td className="py-1 text-right tabular-nums">{whole.format(line.no)}</td>
+            <td className="py-1 text-right tabular-nums">{line.total ? decimal.format((line.no / line.total) * 100) : "—"}%</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

@@ -54,3 +54,14 @@ test("abrangência dos manejos vem da base de talhões", async () => {
   assert.deepEqual(resolveCoverage({ plots: [{ plot: "A", area: 1 }], coverage: { mode: "cultura" } }, null).plots.length, 1, "sem base usa os talhões gravados");
   assert.deepEqual(normalizeCoverage({ mode: "invalida", crop: "x", values: [" a ", "a", ""] }), { mode: "lista", crop: "soja", values: ["a"] });
 });
+
+test("divisões de talhão: B é a 2ª e C a 3ª divisão do talhão original", async () => {
+  const { divisionRoot, groupDivisions, commonValue, plotColumns } = await import("../api/_generated/plot-base.mjs");
+  assert.deepEqual(["AV-18B", "BE-13C", "SB-16", "PI-35b"].map(divisionRoot), ["AV-18", "BE-13", "SB-16", "PI-35"]);
+  const base = normalizeBase({ plots: [plot({ plot: "BE-13C", area: 132, soy: "B" }), plot({ plot: "BE-13", area: 153, soy: "A" }), plot({ plot: "BE-13B", area: 39, soy: "A" }), plot({ plot: "SB-16" })] });
+  const groups = groupDivisions(base.plots);
+  assert.deepEqual(groups.map((g) => [g.root, g.plots.map((p) => p.plot)]), [["BE-13", ["BE-13", "BE-13B", "BE-13C"]], ["SB-16", ["SB-16"]]]);
+  assert.equal(commonValue(groups[0].plots, "safrinhaTech"), "", "safrinha igual em todas as divisões");
+  assert.equal(commonValue(groups[0].plots, "soy"), undefined, "soja diferente entre as divisões");
+  assert.ok(!plotColumns.some((c) => c.key === "nucleusBJ"), "coluna Núcleo BJ retirada");
+});
