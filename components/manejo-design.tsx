@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { designArea, hectareDose, productVolume, type ManejoApplication, type ManejoDesign, type ManejoPlot, type ManejoProduct } from "@/lib/manejo-parse";
 import { designGrid, designPlotRows, designRows, sheetName, type StoredDesign } from "@/lib/manejo-model";
+import { coverageModes, coverageOptions, describeCoverage, normalizeCoverage, resolveCoverage, type Coverage, type ResolvedCoverage } from "@/lib/manejo-coverage";
+import type { PlotBase } from "@/lib/plot-base";
 
 type DraftProduct = Omit<ManejoProduct, "doses"> & { doses: Record<string, number | string> };
 type Draft = Omit<StoredDesign, "products"> & { products: DraftProduct[] };
@@ -78,6 +80,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [plotBase, setPlotBase] = useState<PlotBase | null>(null);
 
   const reload = useCallback(async () => {
     const result = await api<{ designs: StoredDesign[] }>();
@@ -90,14 +93,21 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     api<{ designs: StoredDesign[] }>()
       .then((result) => alive && setDesigns(result.designs))
       .catch((reason) => alive && setError(reason instanceof Error ? reason.message : "Falha ao carregar."));
+    // Base de talhões: abrangência e áreas dos manejos (sem ela, usa os talhões gravados no manejo).
+    fetch("/api/imports?kind=talhoes", { credentials: "include" })
+      .then((response) => (response.ok ? (response.json() as Promise<{ base?: PlotBase | null }>) : null))
+      .then((result) => alive && setPlotBase(result?.base ?? null))
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
   }, []);
 
+  const resolved = useMemo(() => new Map((designs || []).map((design) => [design.id, resolveCoverage(design, plotBase)])), [designs, plotBase]);
+  const rawOf = (design: StoredDesign) => designs?.find((item) => item.id === design.id) || design;
   const sorted = useMemo(
-    () => [...(designs || [])].sort((a, b) => orderOf(familyOrder, a.family) - orderOf(familyOrder, b.family) || a.family.localeCompare(b.family) || (a.sheet || "").localeCompare(b.sheet || "") || a.name.localeCompare(b.name, "pt-BR", { numeric: true })),
-    [designs],
+    () => [...(designs || [])].map((design) => ({ ...design, plots: resolved.get(design.id)?.plots ?? design.plots })).sort((a, b) => orderOf(familyOrder, a.family) - orderOf(familyOrder, b.family) || a.family.localeCompare(b.family) || (a.sheet || "").localeCompare(b.sheet || "") || a.name.localeCompare(b.name, "pt-BR", { numeric: true })),
+    [designs, resolved],
   );
   const cultures = [...new Set(sorted.map((design) => design.culture))].sort((a, b) => orderOf(cultureOrder, a) - orderOf(cultureOrder, b) || a.localeCompare(b));
   const activeCulture = cultures.includes(culture) ? culture : cultures[0] || "";
@@ -189,6 +199,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
           onCancel={() => { setDraft(null); setError(""); }}
           onChange={setDraft}
           onSave={() => void save(draft)}
+          plotBase={plotBase}
           productNames={productNames}
         />
       ) : cultures.length ? (
@@ -256,12 +267,13 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
             {selected ? (
               <DesignDetail
                 busy={busy}
+                coverage={resolved.get(selected.id)}
                 design={selected}
                 group={activeGroup}
                 isAdmin={isAdmin}
                 onDelete={() => void remove(selected)}
-                onDuplicate={() => setDraft({ ...toDraft(selected), id: "", revision: 0, name: `${selected.name} (cópia)`, source: "" })}
-                onEdit={(version) => setDraft(version ? toDraft(version, selected) : toDraft(selected))}
+                onDuplicate={() => setDraft({ ...toDraft(rawOf(selected)), id: "", revision: 0, name: `${selected.name} (cópia)`, source: "" })}
+                onEdit={(version) => setDraft(version ? toDraft(version, rawOf(selected)) : toDraft(rawOf(selected)))}
               />
             ) : null}
           </div>
@@ -271,8 +283,9 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-function DesignDetail({ busy, design, group, isAdmin, onDelete, onDuplicate, onEdit }: {
+function DesignDetail({ busy, coverage, design, group, isAdmin, onDelete, onDuplicate, onEdit }: {
   busy: boolean;
+  coverage?: ResolvedCoverage;
   design: StoredDesign;
   group: string;
   isAdmin: boolean;
@@ -314,6 +327,12 @@ function DesignDetail({ busy, design, group, isAdmin, onDelete, onDuplicate, onE
             {design.source ? ` · origem: ${design.source}` : ""}
             {design.note ? ` · ${design.note}` : ""}
           </p>
+          <p className="mt-1 text-xs font-semibold text-emerald-900">
+            Abrangência: {describeCoverage(design.coverage)}
+            {coverage?.fromBase ? <span className="font-normal text-slate-500"> · talhões e áreas da base de talhões</span> : <span className="font-normal text-amber-800"> · base de talhões indisponível: usando os talhões gravados</span>}
+          </p>
+          {coverage?.missing.length ? <p className="text-xs text-amber-800">Talhões que não estão na base: {coverage.missing.join(", ")}.</p> : null}
+          {coverage?.unusedValues.length ? <p className="text-xs text-slate-500">Sem talhão na base hoje: {coverage.unusedValues.join(", ")}.</p> : null}
         </div>
         <dl className="grid grid-cols-3 gap-3 text-sm">
           <div><dt className="text-xs text-slate-500">Aplicações</dt><dd className="font-semibold tabular-nums">{applications.length}</dd></div>
@@ -450,7 +469,7 @@ function DesignDetail({ busy, design, group, isAdmin, onDelete, onDuplicate, onE
   );
 }
 
-function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, onChange, onSave, productNames }: {
+function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, onChange, onSave, plotBase, productNames }: {
   allGroups: string[];
   busy: boolean;
   cultures: string[];
@@ -459,14 +478,19 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
   onCancel: () => void;
   onChange: (draft: Draft) => void;
   onSave: () => void;
+  plotBase: PlotBase | null;
   productNames: string[];
 }) {
   const [showPlots, setShowPlots] = useState(draft.plots.length > 0 && draft.plots.length <= 40);
+  const rule = normalizeCoverage(draft.coverage);
+  const setRule = (changes: Partial<Coverage>) => set({ coverage: { ...rule, ...changes } });
+  const options = [...new Set([...coverageOptions(plotBase, rule), ...rule.values])];
+  const covered = resolveCoverage({ plots: draft.plots, coverage: rule }, plotBase);
   const set = (changes: Partial<Draft>) => onChange({ ...draft, ...changes });
   const setApplication = (key: string, changes: Partial<ManejoApplication>) => set({ applications: draft.applications.map((application) => (application.key === key ? { ...application, ...changes } : application)) });
   const setProduct = (index: number, changes: Partial<DraftProduct>) => set({ products: draft.products.map((product, i) => (i === index ? { ...product, ...changes } : product)) });
   const setPlot = (index: number, changes: Partial<ManejoPlot>) => set({ plots: draft.plots.map((plot, i) => (i === index ? { ...plot, ...changes } : plot)) });
-  const preview = fromDraft(draft);
+  const preview = { ...fromDraft(draft), plots: covered.plots };
   const area = designArea(preview);
   const addApplication = () => {
     let n = draft.applications.length;
@@ -577,34 +601,75 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
         </label>
       </section>
 
-      <section>
+      <section className="grid gap-3 rounded-xl border border-slate-200 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-sm font-semibold">Talhões ({draft.plots.filter((plot) => plot.plot.trim()).length} · {whole.format(area)} ha)</h4>
-          <div className="flex gap-2">
-            <button aria-expanded={showPlots} className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => setShowPlots(!showPlots)} type="button">{showPlots ? "Ocultar talhões" : "Editar talhões"}</button>
-            <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => { setShowPlots(true); set({ plots: [...draft.plots, { nucleus: draft.plots.at(-1)?.nucleus || "", farm: draft.plots.at(-1)?.farm || "", plot: "", area: 0, variety: "", tech: "" }] }); }} type="button">+ Talhão</button>
-          </div>
+          <h4 className="text-sm font-semibold">Abrangência ({covered.plots.length} talhões · {whole.format(area)} ha)</h4>
+          {!plotBase ? <span className="text-xs text-amber-800">Base de talhões indisponível: a prévia usa os talhões gravados.</span> : null}
         </div>
-        {showPlots ? (
-          <div className="mt-2 max-h-[420px] overflow-auto rounded-xl border border-slate-200">
-            <table className="w-full min-w-[760px] text-sm">
-              <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600">
-                <tr>{["Núcleo", "Fazenda", "Talhão", "Área (ha)", "Variedade", "Tecnologia", ""].map((head) => <th className="px-2 py-2 text-left font-semibold" key={head}>{head}</th>)}</tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {draft.plots.map((plot, index) => (
-                  <tr key={index}>
-                    <td className="px-1 py-1"><input aria-label="Núcleo" className={`${input} w-24`} onChange={(event) => setPlot(index, { nucleus: event.target.value })} value={plot.nucleus} /></td>
-                    <td className="px-1 py-1"><input aria-label="Fazenda" className={`${input} w-36`} onChange={(event) => setPlot(index, { farm: event.target.value })} value={plot.farm} /></td>
-                    <td className="px-1 py-1"><input aria-label="Talhão" className={`${input} w-24`} onChange={(event) => setPlot(index, { plot: event.target.value })} value={plot.plot} /></td>
-                    <td className="px-1 py-1"><input aria-label="Área" className={`${input} w-24 text-right`} inputMode="decimal" onChange={(event) => setPlot(index, { area: parseDose(event.target.value) })} value={plot.area || ""} /></td>
-                    <td className="px-1 py-1"><input aria-label="Variedade" className={`${input} w-44`} onChange={(event) => setPlot(index, { variety: event.target.value })} value={plot.variety} /></td>
-                    <td className="px-1 py-1"><input aria-label="Tecnologia" className={`${input} w-20`} onChange={(event) => setPlot(index, { tech: event.target.value })} value={plot.tech} /></td>
-                    <td className="px-1"><button aria-label={`Remover talhão ${plot.plot}`} className="px-2 text-slate-400 hover:text-rose-700" onClick={() => set({ plots: draft.plots.filter((_, i) => i !== index) })} type="button">×</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="grid gap-1 text-sm font-semibold">
+            Regra
+            <select className={input} onChange={(event) => setRule({ mode: event.target.value as Coverage["mode"], values: [], ...(event.target.value === "manejoSoja" ? { crop: "soja" as const } : {}) })} value={rule.mode}>
+              {coverageModes.map((item) => <option key={item.mode} value={item.mode}>{item.label}</option>)}
+            </select>
+          </label>
+          {rule.mode !== "manejoSoja" ? (
+            <label className="grid gap-1 text-sm font-semibold">
+              Cultura do talhão
+              <select className={input} onChange={(event) => setRule({ crop: event.target.value as Coverage["crop"], values: rule.mode === "lista" ? rule.values : [] })} value={rule.crop}>
+                <option value="soja">Soja (safra)</option>
+                <option value="safrinha">Safrinha</option>
+              </select>
+            </label>
+          ) : null}
+          <p className="max-w-md pb-1 text-xs text-slate-500">{coverageModes.find((item) => item.mode === rule.mode)?.help}</p>
+        </div>
+        {rule.mode !== "lista" && options.length ? (
+          <fieldset>
+            <legend className="text-xs font-semibold text-slate-600">{rule.mode === "variedade" ? "Variedades" : rule.mode === "tecnologia" ? "Tecnologias" : rule.mode === "cultura" ? "Cultura da safrinha" : "Manejos"}</legend>
+            <div className="mt-1 flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
+              {options.map((option) => (
+                <label className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs ${rule.values.includes(option) ? "border-emerald-700 bg-emerald-50" : "border-slate-300"}`} key={option}>
+                  <input checked={rule.values.includes(option)} onChange={() => setRule({ values: rule.values.includes(option) ? rule.values.filter((item) => item !== option) : [...rule.values, option] })} type="checkbox" />
+                  {option}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ) : null}
+        {rule.mode === "lista" ? (
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button aria-expanded={showPlots} className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => setShowPlots(!showPlots)} type="button">{showPlots ? "Ocultar talhões" : "Editar talhões"}</button>
+              <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => { setShowPlots(true); set({ plots: [...draft.plots, { nucleus: "", farm: "", plot: "", area: 0, variety: "", tech: "" }] }); }} type="button">+ Talhão</button>
+              <span className="text-xs text-slate-500">Informe o código do talhão; núcleo, fazenda, área, variedade e tecnologia vêm da base.</span>
+            </div>
+            {covered.missing.length ? <p className="mt-1 text-xs text-amber-800">Não encontrados na base: {covered.missing.join(", ")}.</p> : null}
+            {showPlots ? (
+              <div className="mt-2 max-h-[360px] overflow-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[620px] text-sm">
+                  <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600">
+                    <tr>{["Talhão", "Núcleo", "Fazenda", "Área (ha)", "Variedade", ""].map((head) => <th className="px-2 py-2 text-left font-semibold" key={head}>{head}</th>)}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {draft.plots.map((plot, index) => {
+                      const found = plotBase?.plots.find((item) => item.plot.trim().toUpperCase() === plot.plot.trim().toUpperCase());
+                      return (
+                        <tr key={index}>
+                          <td className="px-1 py-1"><input aria-label="Talhão" className={`${input} w-24`} list="manejo-plots" onChange={(event) => setPlot(index, { plot: event.target.value })} value={plot.plot} /></td>
+                          <td className="px-2 py-1">{found?.nucleus || plot.nucleus || "—"}</td>
+                          <td className="px-2 py-1">{found?.farm || plot.farm || "—"}</td>
+                          <td className="px-2 py-1 tabular-nums">{whole.format(found?.area ?? plot.area)}</td>
+                          <td className="px-2 py-1">{(rule.crop === "soja" ? found?.soy : found?.safrinha) || plot.variety || "—"}</td>
+                          <td className="px-1"><button aria-label={`Remover talhão ${plot.plot}`} className="px-2 text-slate-400 hover:text-rose-700" onClick={() => set({ plots: draft.plots.filter((_, i) => i !== index) })} type="button">×</button></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            <datalist id="manejo-plots">{(plotBase?.plots || []).map((item) => <option key={item.id} value={item.plot}>{`${item.nucleus} · ${item.farm} · ${item.area} ha`}</option>)}</datalist>
           </div>
         ) : null}
       </section>

@@ -1,6 +1,7 @@
 // Desenho de manejo editável: validação de um manejo salvo pela tela e
 // montagem das planilhas de exportação. Usado pela tela e pelo servidor.
 import type { ManejoApplication, ManejoDesign, ManejoFormat, ManejoPlot, ManejoProduct } from "@/lib/manejo-parse";
+import { normalizeCoverage } from "@/lib/manejo-coverage";
 
 export type StoredDesign = ManejoDesign & { revision: number; source: string; updatedBy: string; updatedAt: string };
 
@@ -80,6 +81,7 @@ export function normalizeDesign(input: unknown): Omit<ManejoDesign, "id"> & { id
     plots,
     varieties,
     note: clean(value.note, 300),
+    coverage: normalizeCoverage(value.coverage),
   };
 }
 

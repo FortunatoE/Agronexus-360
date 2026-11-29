@@ -32,3 +32,25 @@ test("resumo por variedade, catálogo e exportação com nomes da planilha", () 
   assert.equal(row.TL, "T-01");
   assert.equal(row["SEM. BE"], "NÃO");
 });
+
+test("abrangência dos manejos vem da base de talhões", async () => {
+  const { resolveCoverage, normalizeCoverage } = await import("../api/_generated/manejo-coverage.mjs");
+  const base = normalizeBase({
+    plots: [
+      plot({ plot: "T-01", area: 100, soyManejo: "Padrão", safrinha: "VAR ALG 1", safrinhaTech: "STP" }),
+      plot({ plot: "T-02", area: 50, soyManejo: "Aphelenchoides + Regenerativo", soy: "VARIEDADE 2", safrinha: "VAR ALG 2", safrinhaTech: "B3RF" }),
+      plot({ plot: "T-03", area: 30, system: "SOJA + MILHO", soyManejo: "Regenerativo", safrinha: "MILHO 1", safrinhaTech: "PWU" }),
+    ],
+    varieties: [{ name: "VARIEDADE 2", nameBJ: "VAR 2 BJ", culture: "SOJA" }],
+  });
+  const codes = (coverage, plots = []) => resolveCoverage({ plots, coverage }, base).plots.map((p) => `${p.plot}:${p.area}`);
+  assert.deepEqual(codes({ mode: "manejoSoja", values: ["Regenerativo"] }), ["T-02:50", "T-03:30"], "talhão com dois manejos entra nos dois");
+  assert.deepEqual(codes({ mode: "tecnologia", crop: "safrinha", values: ["stp", "B3RF"] }), ["T-01:100", "T-02:50"]);
+  assert.deepEqual(codes({ mode: "variedade", crop: "soja", values: ["VAR 2 BJ"] }), ["T-02:50"], "acha pelo nome BJ do catálogo");
+  assert.deepEqual(codes({ mode: "cultura", crop: "safrinha", values: ["MILHO"] }), ["T-03:30"]);
+  const list = resolveCoverage({ plots: [{ plot: "t-01", area: 999 }, { plot: "X-9", area: 5, nucleus: "NC-Z" }], coverage: { mode: "lista" } }, base);
+  assert.deepEqual(list.plots.map((p) => `${p.plot}:${p.area}`), ["T-01:100", "X-9:5"], "área da base; fora da base mantém o gravado");
+  assert.deepEqual(list.missing, ["X-9"]);
+  assert.deepEqual(resolveCoverage({ plots: [{ plot: "A", area: 1 }], coverage: { mode: "cultura" } }, null).plots.length, 1, "sem base usa os talhões gravados");
+  assert.deepEqual(normalizeCoverage({ mode: "invalida", crop: "x", values: [" a ", "a", ""] }), { mode: "lista", crop: "soja", values: ["a"] });
+});

@@ -14,6 +14,7 @@ export type BasePlot = {
   prevSafrinha: string;
   prevTech: string;
   soy: string;
+  soyManejo: string;
   soyTech: string;
   sts: boolean | null;
   seedsPerMeter: number | null;
@@ -45,6 +46,7 @@ export const plotColumns: { key: keyof BasePlot; label: string; group: "Talhão"
   { key: "prevSafrinha", label: "SAFRINHA SAFRA ANTERIOR", group: "Safra anterior", kind: "text" },
   { key: "prevTech", label: "TEC", group: "Safra anterior", kind: "text" },
   { key: "soy", label: "SOJA", group: "Soja", kind: "text" },
+  { key: "soyManejo", label: "MANEJO SOJA", group: "Soja", kind: "text" },
   { key: "nucleusBJ", label: "NUCLEO BJ", group: "Soja", kind: "text" },
   { key: "varietyBJ", label: "VARIEDADE BJ", group: "Soja", kind: "text" },
   { key: "seedsPerMeter", label: "SEM / M", group: "Soja", kind: "number" },
@@ -96,6 +98,7 @@ export function normalizePlot(input: Partial<Record<keyof BasePlot, unknown>>, i
     prevSafrinha: clean(input.prevSafrinha),
     prevTech: clean(input.prevTech, 20),
     soy: clean(input.soy),
+    soyManejo: clean(input.soyManejo, 60),
     soyTech: clean(input.soyTech, 20),
     sts: yesNo(input.sts),
     seedsPerMeter: number(input.seedsPerMeter),

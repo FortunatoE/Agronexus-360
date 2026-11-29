@@ -22,7 +22,7 @@ const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 const input = "w-full min-w-0 rounded-md border border-slate-300 px-1.5 py-0.5 text-xs";
 const groupColors: Record<string, string> = { Talhão: "bg-slate-100", Soja: "bg-emerald-50", Safrinha: "bg-amber-50", "Safra anterior": "bg-slate-50" };
-const widths: Partial<Record<keyof BasePlot, string>> = { nucleus: "w-20", farm: "w-32", plot: "w-20", area: "w-16", system: "w-36", soy: "w-48", safrinha: "w-40", prevSoy: "w-44", prevSafrinha: "w-40", varietyBJ: "w-44", plantingDate: "w-28", harvestDate: "w-28" };
+const widths: Partial<Record<keyof BasePlot, string>> = { soyManejo: "w-40", nucleus: "w-20", farm: "w-32", plot: "w-20", area: "w-16", system: "w-36", soy: "w-48", safrinha: "w-40", prevSoy: "w-44", prevSafrinha: "w-40", varietyBJ: "w-44", plantingDate: "w-28", harvestDate: "w-28" };
 
 async function api<T>(query = "", body?: object): Promise<T> {
   const response = await fetch(`/api/imports?kind=talhoes${query}`, body
@@ -152,7 +152,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   const addPlot = () => {
     if (!draft) return;
     const template = visible.at(-1);
-    setDraft({ ...draft, plots: [...draft.plots, { id: `novo-${draft.plots.length}-${(newPlots.current += 1)}`, nucleus: nucleus || template?.nucleus || "", farm: farm || template?.farm || "", plot: "", area: 0, system: template?.system || "", prevSoy: "", prevSafrinha: "", prevTech: "", soy: "", soyTech: "", sts: null, seedsPerMeter: null, nucleusBJ: "", varietyBJ: "", plantingDate: "", harvestDate: "", safrinha: "", safrinhaTech: "", population: null, ownSeed: false }] });
+    setDraft({ ...draft, plots: [...draft.plots, { id: `novo-${draft.plots.length}-${(newPlots.current += 1)}`, nucleus: nucleus || template?.nucleus || "", farm: farm || template?.farm || "", plot: "", area: 0, system: template?.system || "", prevSoy: "", prevSafrinha: "", prevTech: "", soy: "", soyManejo: "Padrão", soyTech: "", sts: null, seedsPerMeter: null, nucleusBJ: "", varietyBJ: "", plantingDate: "", harvestDate: "", safrinha: "", safrinhaTech: "", population: null, ownSeed: false }] });
     setSearch("");
   };
 
@@ -173,7 +173,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
     }
     if (column.kind === "date") return <input aria-label={`${column.label} ${plot.plot}`} className={input} onChange={(event) => setPlot(plot.id, { [column.key]: event.target.value } as Partial<BasePlot>)} type="date" value={value as string} />;
     if (column.kind === "number") return <input aria-label={`${column.label} ${plot.plot}`} className={`${input} text-right`} inputMode="decimal" onChange={(event) => setPlot(plot.id, { [column.key]: column.key === "area" ? numberOrNull(event.target.value) ?? 0 : numberOrNull(event.target.value) } as Partial<BasePlot>)} value={value === null || value === undefined || value === 0 ? "" : String(value).replace(".", ",")} />;
-    return <input aria-label={`${column.label} ${plot.plot}`} className={input} list={column.key === "system" ? "sistemas" : column.key === "nucleus" || column.key === "nucleusBJ" ? "nucleos" : undefined} onChange={(event) => setPlot(plot.id, { [column.key]: event.target.value } as Partial<BasePlot>)} value={value as string} />;
+    return <input aria-label={`${column.label} ${plot.plot}`} className={input} list={column.key === "system" ? "sistemas" : column.key === "nucleus" || column.key === "nucleusBJ" ? "nucleos" : column.key === "soyManejo" ? "manejos-soja" : undefined} onChange={(event) => setPlot(plot.id, { [column.key]: event.target.value } as Partial<BasePlot>)} value={value as string} />;
   };
 
   if (base === undefined && !error) return <p className="text-sm text-slate-500">Carregando…</p>;
@@ -219,6 +219,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
         <>
           <datalist id="sistemas">{systems.map((item) => <option key={item} value={item} />)}</datalist>
           <datalist id="nucleos">{nuclei.map((item) => <option key={item} value={item} />)}</datalist>
+          <datalist id="manejos-soja">{["Padrão", "Regenerativo", "Aphelenchoides", "Aphelenchoides + Regenerativo"].map((item) => <option key={item} value={item} />)}</datalist>
           {["SOJA", "ALGODÃO", "MILHO", "todas"].map((culture) => (
             <datalist id={`variedades-${culture}`} key={culture}>
               {current.varieties.filter((variety) => culture === "todas" || variety.culture === culture).map((variety) => <option key={variety.name} value={variety.name}>{[variety.tech, variety.seedsPerMeter ? `${variety.seedsPerMeter} sem/m` : ""].filter(Boolean).join(" · ")}</option>)}

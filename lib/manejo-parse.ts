@@ -8,6 +8,7 @@
 // - variedade: VARIEDADE | TEC | produtos marcados com "X" (dose e etapa nas linhas de cima)
 // e ainda TS/biológicos (dose por 100 kg de semente e dose no sulco).
 import type * as XLSXModule from "xlsx";
+import type { Coverage } from "@/lib/manejo-coverage";
 
 type XLSX = typeof XLSXModule;
 type Cell = string | number | boolean | Date | null | undefined;
@@ -29,6 +30,8 @@ export type ManejoDesign = {
   plots: ManejoPlot[];
   varieties: string[];
   note: string;
+  // Regra de abrangência ligada à base de talhões (ausente = lista de talhões).
+  coverage?: Coverage;
 };
 export type ManejoFile = { key: string; fileName: string; culture: string; family: string; designs: ManejoDesign[]; warnings: string[] };
 

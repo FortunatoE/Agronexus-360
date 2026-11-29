@@ -1,4 +1,5 @@
 // Arquivo gerado por `npm run build:server`. Não edite à mão.
+import { normalizeCoverage } from "./manejo-coverage.mjs";
 //#region lib/manejo-model.ts
 var formats = [
 	"receita",
@@ -80,7 +81,8 @@ function normalizeDesign(input) {
 		products,
 		plots,
 		varieties,
-		note: clean(value.note, 300)
+		note: clean(value.note, 300),
+		coverage: normalizeCoverage(value.coverage)
 	};
 }
 var designArea = (design) => round(design.plots.reduce((sum, plot) => sum + plot.area, 0));

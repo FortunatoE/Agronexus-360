@@ -1,0 +1,100 @@
+// Abrangência dos manejos a partir da base de talhões e variedades:
+// quais talhões seguem cada manejo, com a área da base (a referência).
+import type { ManejoDesign, ManejoPlot } from "@/lib/manejo-parse";
+import type { BasePlot, PlotBase } from "@/lib/plot-base";
+
+export type CoverageMode = "lista" | "manejoSoja" | "tecnologia" | "variedade" | "cultura";
+export type CoverageCrop = "soja" | "safrinha";
+export type Coverage = { mode: CoverageMode; crop: CoverageCrop; values: string[] };
+
+export const coverageModes: { mode: CoverageMode; label: string; help: string }[] = [
+  { mode: "manejoSoja", label: "Manejo da soja do talhão", help: "Talhões cujo campo “Manejo soja” na base é um dos escolhidos." },
+  { mode: "tecnologia", label: "Tecnologia", help: "Talhões com a tecnologia escolhida (soja: TEC2; safrinha: TEC3)." },
+  { mode: "variedade", label: "Variedade", help: "Talhões plantados com uma das variedades escolhidas." },
+  { mode: "cultura", label: "Toda a cultura", help: "Todos os talhões da cultura (na safrinha, pelo sistema do talhão)." },
+  { mode: "lista", label: "Lista de talhões", help: "Talhões escolhidos um a um." },
+];
+export const soyManejos = ["Padrão", "Regenerativo", "Aphelenchoides"];
+
+const plain = (value: unknown) => String(value ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[\s-]+/g, "").toUpperCase();
+
+export function normalizeCoverage(input: unknown): Coverage {
+  const value = (input && typeof input === "object" ? input : {}) as Partial<Coverage>;
+  const mode = coverageModes.some((item) => item.mode === value.mode) ? (value.mode as CoverageMode) : "lista";
+  const crop: CoverageCrop = value.crop === "safrinha" ? "safrinha" : "soja";
+  const values = [...new Set((Array.isArray(value.values) ? value.values : []).map((item) => String(item ?? "").replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean))].slice(0, 200);
+  return { mode, crop, values };
+}
+
+// Talhão → manejos da soja ("Aphelenchoides + Regenerativo" vale para os dois).
+export const plotSoyManejos = (plot: Pick<BasePlot, "soyManejo">) => String(plot.soyManejo || "").split("+").map((item) => item.trim()).filter(Boolean);
+
+const cropVariety = (plot: BasePlot, crop: CoverageCrop) => (crop === "soja" ? plot.soy : plot.safrinha);
+const cropTech = (plot: BasePlot, crop: CoverageCrop) => (crop === "soja" ? plot.soyTech : plot.safrinhaTech);
+const hasCrop = (plot: BasePlot, crop: CoverageCrop) => Boolean(cropVariety(plot, crop)) && cropVariety(plot, crop) !== "0";
+
+function matches(plot: BasePlot, coverage: Coverage, varietyKeys: Set<string>, base: PlotBase) {
+  const { mode, crop, values } = coverage;
+  if (mode === "manejoSoja") return hasCrop(plot, "soja") && plotSoyManejos(plot).some((item) => values.some((value) => plain(value) === plain(item)));
+  if (mode === "tecnologia") return hasCrop(plot, crop) && values.some((value) => plain(value) === plain(cropTech(plot, crop)));
+  if (mode === "variedade") {
+    const name = plain(cropVariety(plot, crop));
+    if (!name) return false;
+    if (varietyKeys.has(name)) return true;
+    const catalog = base.varieties.find((variety) => plain(variety.name) === name || plain(variety.nameBJ) === name);
+    return Boolean(catalog && (varietyKeys.has(plain(catalog.name)) || varietyKeys.has(plain(catalog.nameBJ))));
+  }
+  if (mode === "cultura") {
+    if (crop === "soja") return hasCrop(plot, "soja");
+    return hasCrop(plot, "safrinha") && values.some((value) => plain(plot.system).includes(plain(value)));
+  }
+  return false;
+}
+
+const toManejoPlot = (plot: BasePlot, crop: CoverageCrop): ManejoPlot => ({ nucleus: plot.nucleus, farm: plot.farm, plot: plot.plot, area: plot.area, variety: cropVariety(plot, crop), tech: cropTech(plot, crop) });
+
+export type ResolvedCoverage = { plots: ManejoPlot[]; fromBase: boolean; missing: string[]; unusedValues: string[] };
+
+export function resolveCoverage(design: Pick<ManejoDesign, "plots"> & { coverage?: Coverage }, base: PlotBase | null | undefined): ResolvedCoverage {
+  const coverage = normalizeCoverage(design.coverage);
+  if (!base) return { plots: design.plots, fromBase: false, missing: [], unusedValues: [] };
+  if (coverage.mode === "lista") {
+    const byCode = new Map(base.plots.map((plot) => [plain(plot.plot), plot]));
+    const plots: ManejoPlot[] = [];
+    const missing: string[] = [];
+    for (const item of design.plots) {
+      const found = byCode.get(plain(item.plot));
+      if (found) plots.push(toManejoPlot(found, coverage.crop));
+      else {
+        missing.push(item.plot);
+        plots.push(item);
+      }
+    }
+    return { plots, fromBase: true, missing, unusedValues: [] };
+  }
+  const varietyKeys = new Set(coverage.values.map(plain));
+  const plots = base.plots.filter((plot) => matches(plot, coverage, varietyKeys, base)).map((plot) => toManejoPlot(plot, coverage.crop));
+  const unusedValues = coverage.mode === "cultura" && coverage.crop === "soja" ? [] : coverage.values.filter((value) => !base.plots.some((plot) => matches(plot, { ...coverage, values: [value] }, new Set([plain(value)]), base)));
+  return { plots, fromBase: true, missing: [], unusedValues };
+}
+
+// Opções para o editor: valores existentes na base para cada regra.
+export function coverageOptions(base: PlotBase | null | undefined, coverage: Coverage) {
+  if (!base) return [];
+  const sorted = (list: string[]) => [...new Set(list.filter((item) => item && item !== "0"))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  if (coverage.mode === "manejoSoja") return soyManejos;
+  if (coverage.mode === "tecnologia") return sorted(base.plots.filter((plot) => hasCrop(plot, coverage.crop)).map((plot) => cropTech(plot, coverage.crop)));
+  if (coverage.mode === "variedade") return sorted(base.plots.map((plot) => cropVariety(plot, coverage.crop)));
+  if (coverage.mode === "cultura" && coverage.crop === "safrinha") return ["ALGODÃO", "MILHO", "BRACHIARA", "MILHETO"];
+  return [];
+}
+
+export function describeCoverage(coverage: Coverage | undefined) {
+  const value = normalizeCoverage(coverage);
+  const crop = value.crop === "soja" ? "soja" : "safrinha";
+  if (value.mode === "manejoSoja") return `Manejo da soja: ${value.values.join(", ") || "—"}`;
+  if (value.mode === "tecnologia") return `Tecnologia da ${crop}: ${value.values.join(", ") || "—"}`;
+  if (value.mode === "variedade") return `Variedades da ${crop}: ${value.values.length}`;
+  if (value.mode === "cultura") return value.crop === "soja" ? "Toda a soja" : `Toda a safrinha de ${value.values.join(", ").toLocaleLowerCase("pt-BR") || "—"}`;
+  return "Lista de talhões";
+}

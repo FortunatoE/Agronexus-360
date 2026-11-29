@@ -62,6 +62,12 @@ var plotColumns = [
 		kind: "text"
 	},
 	{
+		key: "soyManejo",
+		label: "MANEJO SOJA",
+		group: "Soja",
+		kind: "text"
+	},
+	{
 		key: "nucleusBJ",
 		label: "NUCLEO BJ",
 		group: "Soja",
@@ -164,6 +170,7 @@ function normalizePlot(input, index = 0) {
 		prevSafrinha: clean(input.prevSafrinha),
 		prevTech: clean(input.prevTech, 20),
 		soy: clean(input.soy),
+		soyManejo: clean(input.soyManejo, 60),
 		soyTech: clean(input.soyTech, 20),
 		sts: yesNo(input.sts),
 		seedsPerMeter: number(input.seedsPerMeter),
