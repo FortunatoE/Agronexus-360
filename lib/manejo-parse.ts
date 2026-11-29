@@ -1,4 +1,4 @@
-// Desenho de manejo: leitura das planilhas dos coordenadores (MANEJO SOJA,
+// Planejamento de manejo: leitura das planilhas dos coordenadores (MANEJO SOJA,
 // HERBICIDA SOJA, FUNGICIDA ALGODAO, TS e SULCO…). Não se relaciona com o
 // planejamento importado do SAP: é o desenho a ser seguido.
 //

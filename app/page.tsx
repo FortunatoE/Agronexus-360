@@ -1251,7 +1251,7 @@ const nav = [
   ["Calendarização", CalendarDays],
   ["Acompanhamento", ClipboardCheck],
   ["Execução", PackageSearch],
-  ["Desenho de manejo", Layers],
+  ["Planejamento de manejo", Layers],
   ["Talhões e variedades", LandPlot],
   ["Importações", FileUp],
   ["Logística", Truck],
@@ -1262,6 +1262,12 @@ const nav = [
   ["Usuários", UsersRound],
   ["Configurações", Settings],
 ] as const;
+// Seção de cada tela no menu lateral.
+const planningViews = new Set<string>(["Planejamento de manejo", "Talhões e variedades"]);
+const analysisViews = new Set<string>(["Visão geral", "Calendarização", "Acompanhamento", "Execução"]);
+function navSection(label: string) {
+  return analysisViews.has(label) ? "ANÁLISE" : planningViews.has(label) ? "PLANEJAMENTO" : "GESTÃO";
+}
 const crops = [
   { code: "ST1", name: "Soja", cycle: "Safra" },
   { code: "AL1", name: "Algodão", cycle: "Safrinha" },
@@ -2957,11 +2963,11 @@ function Navigation({
           ANÁLISE
         </p>
         <div className="space-y-0.5">
-          {items.map(([label, Icon]) => (
+          {items.map(([label, Icon], index) => (
             <Fragment key={label}>
-              {label === "Importações" ? (
+              {index > 0 && navSection(label) !== navSection(items[index - 1][0]) ? (
                 <p className="px-3 pb-1 pt-3 text-[10px] font-bold tracking-[.12em] text-emerald-300">
-                  GESTÃO
+                  {navSection(label)}
                 </p>
               ) : null}
               <button
@@ -3835,11 +3841,11 @@ export default function Home() {
   // O valor sentinela não existe em nenhuma fonte e, portanto, resulta em visão vazia
   // até que o administrador defina o núcleo do usuário.
   const isOperator = Boolean(currentUser && currentUser.role !== "admin");
-  // Desenho de manejo em teste: só aparece para os usuários liberados.
+  // Planejamento de manejo em teste: só aparece para os usuários liberados.
   const canSeeManejo = canSeePreview("manejo", currentUser);
   const canSeeVarieties = canSeePreview("variedades", currentUser);
   const visibleNav = useMemo(
-    () => nav.filter(([label]) => (label !== "Desenho de manejo" || canSeeManejo) && (label !== "Talhões e variedades" || canSeeVarieties)),
+    () => nav.filter(([label]) => (label !== "Planejamento de manejo" || canSeeManejo) && (label !== "Talhões e variedades" || canSeeVarieties)),
     [canSeeManejo, canSeeVarieties],
   );
   const operatorNucleus = isOperator
@@ -17574,8 +17580,8 @@ export default function Home() {
     );
   }
 
-  // Desenho de manejo: tela própria, independente do planejamento importado.
-  if (active === "Desenho de manejo") {
+  // Planejamento de manejo: tela própria, independente do planejamento importado.
+  if (active === "Planejamento de manejo") {
     content = canSeeManejo ? (
       <ManejoDesignView isAdmin={currentUser?.role === "admin"} />
     ) : (

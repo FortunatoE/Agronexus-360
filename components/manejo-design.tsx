@@ -25,7 +25,7 @@ async function api<T>(query = "", body?: object): Promise<T> {
     ? { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
     : { credentials: "include" });
   const result = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(result.error || "Não foi possível acessar o desenho de manejo.");
+  if (!response.ok) throw new Error(result.error || "Não foi possível acessar o planejamento de manejo.");
   return result;
 }
 

@@ -1,4 +1,4 @@
-// Desenho de manejo: editado na própria aplicação (as planilhas dos
+// Planejamento de manejo: editado na própria aplicação (as planilhas dos
 // coordenadores serviram só de carga inicial). Não altera o planejamento
 // importado do SAP.
 //
@@ -12,7 +12,7 @@ import { currentUser, ensureSchema, sendError, sql } from "./_core.js";
 import { canSeePreview } from "../lib/feature-access.mjs";
 import { ManejoValidationError, normalizeDesign } from "./_generated/manejo-model.mjs";
 
-const previewMessage = "O desenho de manejo está em teste e ainda não foi liberado para o seu usuário.";
+const previewMessage = "O planejamento de manejo está em teste e ainda não foi liberado para o seu usuário.";
 const maxBody = 2_000_000;
 let schemaReady;
 
@@ -156,7 +156,7 @@ export async function manejoHandler(request, response, url) {
       response.setHeader("Allow", "GET, POST");
       return sendError(response, 405, "Método não permitido.");
     }
-    if (user.role !== "admin") return sendError(response, 403, "Apenas administradores podem alterar o desenho de manejo.");
+    if (user.role !== "admin") return sendError(response, 403, "Apenas administradores podem alterar o planejamento de manejo.");
     const actor = user.display_name || user.name || user.username;
     const body = await jsonBody(request);
     if (body.action === "save") return response.status(200).json(await saveDesign(body.design, body.baseRevision, actor));
@@ -169,6 +169,6 @@ export async function manejoHandler(request, response, url) {
     if (error instanceof ManejoValidationError || error?.name === "ManejoValidationError") return sendError(response, 400, error.message);
     if (error?.status) return sendError(response, error.status, error.message);
     console.error("Manejo", error);
-    return sendError(response, 500, "Falha ao salvar o desenho de manejo.");
+    return sendError(response, 500, "Falha ao salvar o planejamento de manejo.");
   }
 }

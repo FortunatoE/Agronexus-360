@@ -1,4 +1,4 @@
-// Desenho de manejo editável: validação de um manejo salvo pela tela e
+// Planejamento de manejo editável: validação de um manejo salvo pela tela e
 // montagem das planilhas de exportação. Usado pela tela e pelo servidor.
 import type { ManejoApplication, ManejoDesign, ManejoFormat, ManejoPlot, ManejoProduct } from "@/lib/manejo-parse";
 import { normalizeCoverage } from "@/lib/manejo-coverage";

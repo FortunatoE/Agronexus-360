@@ -32,7 +32,7 @@
 - [Capacidades da plataforma](#capacidades-da-plataforma)
 - [Arquitetura atual](#arquitetura-atual)
 - [Fontes de dados e importação](#fontes-de-dados-e-importação)
-- [Desenho de manejo](#desenho-de-manejo)
+- [Planejamento de manejo](#planejamento-de-manejo)
 - [Talhões e variedades](#talhões-e-variedades)
 - [Motor de conciliação](#motor-de-conciliação)
 - [Visões operacionais](#visões-operacionais)
@@ -258,9 +258,9 @@ O site não aciona o SAP diretamente: um fluxo de nuvem consulta `POST /api/auto
 - Com a automação pausada, nada começa e os arquivos recebidos não alteram a base.
 - Tabelas: `agronexus_automation_settings` e `agronexus_automation_events`. Regras da agenda em `api/_automation-schedule.js`.
 
-## Desenho de manejo
+## Planejamento de manejo
 
-Tela **Desenho de manejo** (menu Análise): o desenho a ser seguido por cultura e grupo. **Não se relaciona com o planejamento importado**: o planejamento do SAP é o lançamento desse desenho.
+Tela **Planejamento de manejo** (menu Planejamento): o desenho a ser seguido por cultura e grupo. **Não se relaciona com o planejamento importado**: o planejamento do SAP é o lançamento desse desenho.
 
 > **Em teste na produção:** a tela e a rota só respondem aos usuários listados em `lib/feature-access.mjs` (pelo nome exibido ou login); os demais não veem o item no menu e recebem 403 na API.
 
@@ -272,7 +272,7 @@ Tela **Desenho de manejo** (menu Análise): o desenho a ser seguido por cultura 
 
 ## Talhões e variedades
 
-Tela **Talhões e variedades** (menu Análise): a base que orienta o planejamento. Para cada talhão da safra, o sistema (ex.: SOJA + ALGODÃO), a variedade e a tecnologia da soja e da safrinha, STS, sementes por metro, núcleo e variedade BJ, datas de plantio e colheita, população e semente própria; mais o catálogo de variedades (padrão BE e BJ, cultura, tecnologia, sementes por metro ou população, STS e ciclo).
+Tela **Talhões e variedades** (menu Planejamento): a base que orienta o planejamento. Para cada talhão da safra, o sistema (ex.: SOJA + ALGODÃO), a variedade e a tecnologia da soja e da safrinha, STS, sementes por metro, núcleo e variedade BJ, datas de plantio e colheita, população e semente própria; mais o catálogo de variedades (padrão BE e BJ, cultura, tecnologia, sementes por metro ou população, STS e ciclo).
 
 > **Em teste na produção:** liberada só para os usuários de `previewAccess.variedades` em `lib/feature-access.mjs`.
 

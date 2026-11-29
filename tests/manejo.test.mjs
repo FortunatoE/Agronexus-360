@@ -1,4 +1,4 @@
-// Desenho de manejo: leitura dos três formatos de planilha dos coordenadores,
+// Planejamento de manejo: leitura dos três formatos de planilha dos coordenadores,
 // com planilhas fictícias montadas no próprio teste.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ function workbook(sheets) {
   return XLSX.write(book, { type: "array", bookType: "xlsx" });
 }
 
-test("nomes de arquivo do desenho de manejo", () => {
+test("nomes de arquivo das planilhas de manejo", () => {
   for (const name of ["MANEJO SOJA.xlsx", "HERBICIDA ALGODÃO.xlsx", "FUNGICIDA SOJA.xlsm", "TS e SULCO - SOJA.xlsx", "COUNTER e VERANGO - Planejamento.xlsx"]) assert.ok(isManejoFileName(name), name);
   for (const name of ["MB52.xlsx", "~$MANEJO SOJA.xlsx", "PLANEJAMENTO.xlsx", "MANEJO.rar"]) assert.equal(isManejoFileName(name), false, name);
   assert.deepEqual(manejoFileMeta("MANEJO REGENERATIVO - SOJA .xlsx").culture, "Soja", "regenerativo é um dos manejos da soja");
@@ -107,7 +107,7 @@ test("TS e sulco: dose por 100 kg de semente fica fora do volume por hectare", (
   assert.equal(productVolume(design.products[0], design.applications, 100), null);
 });
 
-test("desenho de manejo em teste: liberado só para o usuário listado", async () => {
+test("planejamento de manejo em teste: liberado só para o usuário listado", async () => {
   const { canSeePreview } = await import("../lib/feature-access.mjs");
   assert.equal(canSeePreview("manejo", { name: "Emmanuel Fortunato", username: "x" }), true);
   assert.equal(canSeePreview("manejo", { display_name: "  emmanuel   FORTUNATO " }), true, "linha do banco, sem diferença de caixa e espaços");
