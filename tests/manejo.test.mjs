@@ -114,3 +114,20 @@ test("desenho de manejo em teste: liberado só para o usuário listado", async (
   assert.equal(canSeePreview("manejo", { name: "Outro Admin", username: "admin" }), false);
   assert.equal(canSeePreview("manejo", null), false);
 });
+
+test("manejo salvo pela tela é validado e tem os totais recalculados", async () => {
+  const { normalizeDesign, designGrid } = await import("../api/_generated/manejo-model.mjs");
+  const design = normalizeDesign({
+    culture: " Soja ", name: "Teste", family: "Inseticida",
+    applications: [{ key: "a1", label: "Pós", dae: "15" }, { key: "a1", label: "Repetida", unit: "inválida" }],
+    products: [{ group: "Inseticida", product: " produto x ", doses: { a1: "0,5", a1_: 1, outra: 9 } }],
+    plots: [{ nucleus: "NC-A", plot: "T-1", area: "100" }, { plot: "" }],
+  });
+  assert.deepEqual(design.applications.map((a) => [a.key, a.dae, a.unit]), [["a1", 15, "dose/ha"], ["a1_", null, "dose/ha"]]);
+  assert.deepEqual(design.products[0], { group: "Inseticida", product: "PRODUTO X", doses: { a1: 0.5, a1_: 1 }, total: 1.5, applications: 2 });
+  assert.deepEqual(design.plots.map((p) => [p.plot, p.area]), [["T-1", 100]]);
+  assert.throws(() => normalizeDesign({ culture: "Soja", name: "" }), /nome/);
+  assert.throws(() => normalizeDesign({ culture: "Soja", name: "X", products: [{ group: "A", product: "p" }, { group: "a", product: "P" }] }), /duas vezes/);
+  const grid = designGrid({ ...design, id: "x" });
+  assert.deepEqual(grid[4], ["Inseticida", "PRODUTO X", 0.5, 1, 1.5, 2, 150]);
+});

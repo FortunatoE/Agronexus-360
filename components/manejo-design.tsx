@@ -1,225 +1,197 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { designArea, hectareDose, productVolume, type ManejoDesign, type ManejoProduct } from "@/lib/manejo-parse";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { designArea, hectareDose, productVolume, type ManejoApplication, type ManejoDesign, type ManejoPlot, type ManejoProduct } from "@/lib/manejo-parse";
+import { designGrid, designPlotRows, designRows, sheetName, type StoredDesign } from "@/lib/manejo-model";
 
-type StoredFile = {
-  key: string;
-  fileName: string;
-  culture: string;
-  family: string;
-  designs: ManejoDesign[];
-  warnings: string[];
-  origin: string;
-  importedBy: string;
-  importedAt: string;
-};
-type UploadResult = { fileName: string; ok: boolean; text: string };
+type DraftProduct = Omit<ManejoProduct, "doses"> & { doses: Record<string, number | string> };
+type Draft = Omit<StoredDesign, "products"> & { products: DraftProduct[] };
+type Version = { revision: number; deleted: boolean; updatedBy: string; updatedAt: string; design: ManejoDesign };
 
 const cultureOrder = ["Soja", "Soja regenerativa", "Algodão", "Milho", "Várias culturas"];
-const groupOrder = ["Herbicida", "Fungicida", "Inseticida", "Nematicida", "TS e sulco", "Fert foliar", "Adjuvante", "Regulador", "Desfolha"];
 const familyOrder = ["Manejo", "Herbicida", "Fungicida", "Nematicida", "TS e sulco"];
+const groupOrder = ["Herbicida", "Fungicida", "Inseticida", "Nematicida", "TS e sulco", "Fert foliar", "Adjuvante", "Regulador", "Desfolha"];
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const dose = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
 const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const formatLabels: Record<ManejoDesign["format"], string> = { receita: "Receita", talhao: "Por talhão", variedade: "Por variedade", tratamento: "TS e sulco" };
 const orderOf = (list: string[], value: string) => (list.indexOf(value) < 0 ? 99 : list.indexOf(value));
+const input = "rounded-lg border border-slate-300 px-2 py-1 text-sm";
 
-async function loadFiles() {
-  const response = await fetch("/api/imports?kind=manejo", { credentials: "include" });
-  const result = (await response.json().catch(() => ({}))) as { files?: StoredFile[]; error?: string };
-  if (!response.ok) throw new Error(result.error || "Não foi possível carregar o desenho de manejo.");
-  return result.files || [];
+async function api<T>(query = "", body?: object): Promise<T> {
+  const response = await fetch(`/api/imports?kind=manejo${query}`, body
+    ? { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { credentials: "include" });
+  const result = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new Error(result.error || "Não foi possível acessar o desenho de manejo.");
+  return result;
 }
 
-type Entry = { design: ManejoDesign; file: StoredFile };
+const toDraft = (design: StoredDesign | ManejoDesign, base?: StoredDesign): Draft => ({
+  ...(base || (design as StoredDesign)),
+  ...structuredClone(design),
+  id: base?.id ?? design.id,
+  revision: base?.revision ?? (design as StoredDesign).revision ?? 0,
+  source: base?.source ?? (design as StoredDesign).source ?? "",
+  updatedBy: base?.updatedBy ?? (design as StoredDesign).updatedBy ?? "",
+  updatedAt: base?.updatedAt ?? (design as StoredDesign).updatedAt ?? "",
+});
+
+function parseDose(value: number | string | undefined) {
+  const n = typeof value === "number" ? value : Number(String(value ?? "").replace(",", "."));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// Draft → manejo para cálculo e exportação (doses como número).
+const fromDraft = (draft: Draft): StoredDesign => ({
+  ...draft,
+  products: draft.products.map((product) => {
+    const doses = Object.fromEntries(Object.entries(product.doses).map(([key, value]) => [key, parseDose(value)]).filter(([, value]) => (value as number) > 0)) as Record<string, number>;
+    const values = Object.values(doses);
+    return { ...product, doses, total: values.reduce((sum, value) => sum + value, 0), applications: values.length };
+  }),
+});
+
+async function exportBook(designs: StoredDesign[], fileName: string) {
+  const XLSX = await import("xlsx");
+  const book = XLSX.utils.book_new();
+  const used = new Set<string>(["lista", "talhões"]);
+  for (const design of designs) {
+    const sheet = XLSX.utils.aoa_to_sheet(designGrid(design));
+    sheet["!cols"] = [{ wch: 14 }, { wch: 26 }];
+    XLSX.utils.book_append_sheet(book, sheet, sheetName(designs.length === 1 ? "Manejo" : `${design.culture.slice(0, 4)} ${design.name}`, used));
+  }
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(designs.flatMap(designRows)), "Lista");
+  const plots = designs.flatMap(designPlotRows);
+  if (plots.length) XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(plots), "Talhões");
+  XLSX.writeFile(book, fileName);
+}
+
+const slug = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
-  const [files, setFiles] = useState<StoredFile[] | null>(null);
+  const [designs, setDesigns] = useState<StoredDesign[] | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [culture, setCulture] = useState("");
   const [group, setGroup] = useState("Todos");
   const [selectedId, setSelectedId] = useState("");
-  const [uploads, setUploads] = useState<UploadResult[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showFiles, setShowFiles] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
 
-  const refresh = useCallback(async () => {
-    const list = await loadFiles();
-    setFiles(list);
-    return list;
+  const reload = useCallback(async () => {
+    const result = await api<{ designs: StoredDesign[] }>();
+    setDesigns(result.designs);
+    return result.designs;
   }, []);
 
   useEffect(() => {
     let alive = true;
-    loadFiles()
-      .then((list) => alive && setFiles(list))
+    api<{ designs: StoredDesign[] }>()
+      .then((result) => alive && setDesigns(result.designs))
       .catch((reason) => alive && setError(reason instanceof Error ? reason.message : "Falha ao carregar."));
     return () => {
       alive = false;
     };
   }, []);
 
-  // Ordem de leitura dos coordenadores: manejo geral, herbicida, fungicida, nematicida, TS.
-  const entries = useMemo<Entry[]>(
-    () =>
-      [...(files || [])]
-        .sort((a, b) => orderOf(familyOrder, a.family) - orderOf(familyOrder, b.family) || a.fileName.localeCompare(b.fileName))
-        .flatMap((file) => file.designs.map((design) => ({ design, file }))),
-    [files],
+  const sorted = useMemo(
+    () => [...(designs || [])].sort((a, b) => orderOf(familyOrder, a.family) - orderOf(familyOrder, b.family) || a.family.localeCompare(b.family) || (a.sheet || "").localeCompare(b.sheet || "") || a.name.localeCompare(b.name, "pt-BR", { numeric: true })),
+    [designs],
   );
-  const cultures = useMemo(() => [...new Set(entries.map((entry) => entry.design.culture))].sort((a, b) => orderOf(cultureOrder, a) - orderOf(cultureOrder, b)), [entries]);
+  const cultures = [...new Set(sorted.map((design) => design.culture))].sort((a, b) => orderOf(cultureOrder, a) - orderOf(cultureOrder, b) || a.localeCompare(b));
   const activeCulture = cultures.includes(culture) ? culture : cultures[0] || "";
-  const inCulture = entries.filter((entry) => entry.design.culture === activeCulture);
-  const groups = [...new Set(inCulture.flatMap((entry) => entry.design.products.map((product) => product.group)))].sort((a, b) => orderOf(groupOrder, a) - orderOf(groupOrder, b) || a.localeCompare(b));
+  const inCulture = sorted.filter((design) => design.culture === activeCulture);
+  const groups = [...new Set(inCulture.flatMap((design) => design.products.map((product) => product.group)))].sort((a, b) => orderOf(groupOrder, a) - orderOf(groupOrder, b) || a.localeCompare(b));
   const activeGroup = group === "Todos" || groups.includes(group) ? group : "Todos";
-  const visible = inCulture.filter((entry) => activeGroup === "Todos" || entry.design.products.some((product) => product.group === activeGroup));
-  const selected = visible.find((entry) => entry.design.id === selectedId) || visible[0];
+  const visible = inCulture.filter((design) => activeGroup === "Todos" || design.products.some((product) => product.group === activeGroup) || !design.products.length);
+  const selected = visible.find((design) => design.id === selectedId) || visible[0];
+  const families = [...new Set([...familyOrder, ...sorted.map((design) => design.family)])];
+  const productNames = [...new Set(sorted.flatMap((design) => design.products.map((product) => product.product)))].sort();
+  const allGroups = [...new Set([...groupOrder, ...sorted.flatMap((design) => design.products.map((product) => product.group))])];
 
-  async function upload(list: FileList | null) {
-    if (!list?.length) return;
+  async function save(next: Draft) {
     setBusy(true);
-    const results: UploadResult[] = [];
-    for (const file of [...list]) {
-      try {
-        const response = await fetch(`/api/imports?name=${encodeURIComponent(file.name)}`, {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/octet-stream" },
-          body: await file.arrayBuffer(),
-        });
-        const body = (await response.json().catch(() => ({}))) as { error?: string; skipped?: boolean; designs?: number; products?: number; warnings?: string[] };
-        if (!response.ok) results.push({ fileName: file.name, ok: false, text: body.error || "Falha ao importar." });
-        else if (body.skipped) results.push({ fileName: file.name, ok: true, text: "Sem mudança desde a última importação." });
-        else results.push({ fileName: file.name, ok: true, text: `${body.designs} manejo(s), ${body.products} produto(s)${body.warnings?.length ? ` · ${body.warnings.join(" ")}` : ""}` });
-      } catch {
-        results.push({ fileName: file.name, ok: false, text: "Falha de conexão." });
-      }
-    }
-    setUploads(results);
+    setError("");
     try {
-      await refresh();
+      const result = await api<{ id: string; revision: number }>("", { action: "save", design: next, baseRevision: next.revision || undefined });
+      await reload();
+      setCulture(next.culture);
+      setSelectedId(result.id);
+      setDraft(null);
+      setNotice(`“${next.name}” salvo (versão ${result.revision}).`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Falha ao recarregar.");
+      setError(reason instanceof Error ? reason.message : "Falha ao salvar.");
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
-    if (input.current) input.current.value = "";
   }
 
-  async function remove(file: StoredFile) {
-    if (!window.confirm(`Remover ${file.fileName} do desenho de manejo?`)) return;
-    const response = await fetch(`/api/imports?kind=manejo&key=${encodeURIComponent(file.key)}`, { method: "DELETE", credentials: "include" });
-    if (!response.ok) setError(((await response.json().catch(() => ({}))) as { error?: string }).error || "Não foi possível remover.");
-    await refresh().catch(() => undefined);
+  async function remove(design: StoredDesign) {
+    if (!window.confirm(`Excluir o manejo “${design.name}”? Ele continua no histórico de versões.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("", { action: "delete", id: design.id, baseRevision: design.revision });
+      await reload();
+      setSelectedId("");
+      setNotice(`“${design.name}” excluído.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Falha ao excluir.");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function exportCulture() {
-    const XLSX = await import("xlsx");
-    const rows = inCulture.flatMap(({ design, file }) => {
-      const area = designArea(design);
-      return design.products.flatMap((product) =>
-        design.applications
-          .filter((application) => (product.doses[application.key] || 0) > 0)
-          .map((application) => ({
-            Cultura: design.culture,
-            Arquivo: file.fileName,
-            Manejo: design.name,
-            Formato: formatLabels[design.format],
-            Grupo: product.group,
-            Produto: product.product,
-            Aplicação: application.label,
-            Momento: application.timing,
-            DAE: application.dae,
-            Dose: product.doses[application.key],
-            Unidade: application.unit,
-            Talhões: design.plots.length || null,
-            "Área (ha)": area || null,
-            Volume: application.unit === "dose/ha" && area ? product.doses[application.key] * area : null,
-            Variedades: design.varieties.join(", "),
-          })),
-      );
-    });
-    const plots = inCulture.flatMap(({ design }) => design.plots.map((plot) => ({ Manejo: design.name, Arquivo: design.sheet, Núcleo: plot.nucleus, Fazenda: plot.farm, Talhão: plot.plot, "Área (ha)": plot.area, Variedade: plot.variety, Tecnologia: plot.tech })));
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows), "Desenho");
-    if (plots.length) XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(plots), "Talhões");
-    XLSX.writeFile(book, `desenho-manejo-${activeCulture.toLowerCase().replace(/\s+/g, "-")}.xlsx`);
-  }
+  const startNew = () => setDraft({ id: "", revision: 0, source: "", updatedBy: "", updatedAt: "", culture: activeCulture || "Soja", family: "Manejo", name: "Novo manejo", format: "receita", sheet: "", note: "", applications: [{ key: "n0", label: "Aplicação 1", timing: "", dae: null, unit: "dose/ha" }], products: [], plots: [], varieties: [] });
 
   return (
     <section className="space-y-4">
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="max-w-3xl text-sm text-slate-600">
-              O desenho a ser seguido por cultura e grupo, como nas planilhas dos coordenadores. Não altera o planejamento importado do SAP.
-            </p>
-          </div>
+          <p className="max-w-3xl text-sm text-slate-600">
+            O desenho a ser seguido por cultura e grupo. As alterações são feitas aqui e ficam com histórico de versões; use os botões de exportação para levar as definições ao Excel. Não altera o planejamento importado do SAP.
+          </p>
           <div className="flex flex-wrap gap-2">
             {inCulture.length ? (
-              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportCulture()} type="button">
+              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook(inCulture, `desenho-manejo-${slug(activeCulture)}.xlsx`)} type="button">
                 Exportar {activeCulture}
               </button>
             ) : null}
+            {sorted.length ? (
+              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook(sorted, "desenho-manejo-completo.xlsx")} type="button">
+                Exportar tudo
+              </button>
+            ) : null}
             {isAdmin ? (
-              <>
-                <input accept=".xlsx,.xlsm" className="hidden" multiple onChange={(event) => void upload(event.target.files)} ref={input} type="file" />
-                <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => input.current?.click()} type="button">
-                  {busy ? "Importando…" : "Importar planilhas"}
-                </button>
-              </>
+              <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy || Boolean(draft)} onClick={startNew} type="button">
+                Novo manejo
+              </button>
             ) : null}
           </div>
         </div>
         {error ? <p className="mt-3 rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{error}</p> : null}
-        {uploads.length ? (
-          <ul className="mt-3 grid gap-1 rounded-xl border border-slate-200 p-3 text-sm" aria-label="Resultado da importação">
-            {uploads.map((item) => (
-              <li className={item.ok ? "text-emerald-900" : "text-rose-800"} key={item.fileName}>
-                <strong>{item.fileName}</strong>: {item.text}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {files && files.length ? (
-          <div className="mt-3">
-            <button aria-expanded={showFiles} className="text-sm font-semibold text-emerald-800" onClick={() => setShowFiles(!showFiles)} type="button">
-              {showFiles ? "Ocultar" : "Ver"} arquivos importados ({files.length})
-            </button>
-            {showFiles ? (
-              <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full min-w-[720px] text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-600">
-                    <tr>{["Arquivo", "Cultura · grupo", "Manejos", "Importado", "Avisos", ""].map((head) => <th className="px-3 py-2 font-semibold" key={head}>{head}</th>)}</tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {files.map((file) => (
-                      <tr key={file.key}>
-                        <td className="px-3 py-2 font-medium">{file.fileName}</td>
-                        <td className="px-3 py-2">{file.culture} · {file.family}</td>
-                        <td className="px-3 py-2 tabular-nums">{file.designs.length}</td>
-                        <td className="px-3 py-2 whitespace-nowrap">{dateTime.format(new Date(file.importedAt))}<span className="block text-xs text-slate-500">{file.origin === "power-automate" ? "Power Automate" : file.importedBy}</span></td>
-                        <td className="px-3 py-2 text-xs text-slate-600">{file.warnings.join(" ") || "—"}</td>
-                        <td className="px-3 py-2">{isAdmin ? <button className="text-xs font-semibold text-rose-800" onClick={() => void remove(file)} type="button">Remover</button> : null}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {notice && !error ? <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" role="status">{notice}</p> : null}
       </section>
 
-      {files === null && !error ? <p className="text-sm text-slate-500">Carregando…</p> : null}
-      {files && !files.length ? (
-        <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">
-          Nenhuma planilha importada. {isAdmin ? "Use “Importar planilhas” e escolha os arquivos MANEJO, HERBICIDA, FUNGICIDA, TS e SULCO e COUNTER." : "Peça a um administrador para importar as planilhas do desenho de manejo."}
-        </section>
+      {designs === null && !error ? <p className="text-sm text-slate-500">Carregando…</p> : null}
+      {designs && !designs.length && !draft ? (
+        <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">Nenhum manejo cadastrado ainda.</section>
       ) : null}
 
-      {cultures.length ? (
+      {draft ? (
+        <DesignEditor
+          allGroups={allGroups}
+          busy={busy}
+          draft={draft}
+          families={families}
+          cultures={[...new Set([...cultureOrder, ...cultures])]}
+          onCancel={() => { setDraft(null); setError(""); }}
+          onChange={setDraft}
+          onSave={() => void save(draft)}
+          productNames={productNames}
+        />
+      ) : cultures.length ? (
         <>
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Cultura">
             {cultures.map((item) => (
@@ -251,40 +223,47 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
 
           <div className="grid gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
             <nav aria-label="Manejos" className="grid max-h-[760px] content-start gap-3 overflow-y-auto pr-1">
-              {[...new Set(visible.map((entry) => entry.file.key))].map((fileKey) => {
-                const list = visible.filter((entry) => entry.file.key === fileKey);
-                return (
-                  <div key={fileKey}>
-                    <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">{list[0].file.family} · {list[0].file.fileName.replace(/\.(xlsx|xlsm)$/i, "")}</p>
-                    <ul className="grid gap-1.5">
-                      {list.map(({ design }) => {
-                        const area = designArea(design);
-                        const active = selected?.design.id === design.id;
-                        return (
-                          <li key={design.id}>
-                            <button
-                              aria-current={active ? "true" : undefined}
-                              className={`w-full rounded-xl border p-3 text-left text-sm ${active ? "border-emerald-700 bg-emerald-50" : "border-slate-200 bg-white hover:border-slate-300"}`}
-                              onClick={() => setSelectedId(design.id)}
-                              type="button"
-                            >
-                              <span className="font-semibold">{design.name}</span>
-                              <span className="block text-xs text-slate-500">
-                                {design.applications.length} aplicação(ões) · {design.products.length} produto(s)
-                                {design.plots.length ? ` · ${design.plots.length} talhões · ${whole.format(area)} ha` : ""}
-                                {design.format === "variedade" ? ` · ${design.varieties.length} variedade(s)` : ""}
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                );
-              })}
+              {[...new Set(visible.map((design) => design.family))].map((family) => (
+                <div key={family}>
+                  <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">{family}</p>
+                  <ul className="grid gap-1.5">
+                    {visible.filter((design) => design.family === family).map((design) => {
+                      const area = designArea(design);
+                      const active = selected?.id === design.id;
+                      return (
+                        <li key={design.id}>
+                          <button
+                            aria-current={active ? "true" : undefined}
+                            className={`w-full rounded-xl border p-3 text-left text-sm ${active ? "border-emerald-700 bg-emerald-50" : "border-slate-200 bg-white hover:border-slate-300"}`}
+                            onClick={() => setSelectedId(design.id)}
+                            type="button"
+                          >
+                            <span className="font-semibold">{design.name}</span>
+                            <span className="block text-xs text-slate-500">
+                              {design.applications.length} aplicação(ões) · {design.products.length} produto(s)
+                              {design.plots.length ? ` · ${design.plots.length} talhões · ${whole.format(area)} ha` : ""}
+                              {design.format === "variedade" ? ` · ${design.varieties.length} variedade(s)` : ""}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
               {!visible.length ? <p className="text-sm text-slate-500">Nenhum manejo com {activeGroup.toLowerCase()} nesta cultura.</p> : null}
             </nav>
-            {selected ? <DesignDetail entry={selected} group={activeGroup} /> : null}
+            {selected ? (
+              <DesignDetail
+                busy={busy}
+                design={selected}
+                group={activeGroup}
+                isAdmin={isAdmin}
+                onDelete={() => void remove(selected)}
+                onDuplicate={() => setDraft({ ...toDraft(selected), id: "", revision: 0, name: `${selected.name} (cópia)`, source: "" })}
+                onEdit={(version) => setDraft(version ? toDraft(version, selected) : toDraft(selected))}
+              />
+            ) : null}
           </div>
         </>
       ) : null}
@@ -292,9 +271,18 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-function DesignDetail({ entry, group }: { entry: Entry; group: string }) {
-  const { design, file } = entry;
+function DesignDetail({ busy, design, group, isAdmin, onDelete, onDuplicate, onEdit }: {
+  busy: boolean;
+  design: StoredDesign;
+  group: string;
+  isAdmin: boolean;
+  onDelete: () => void;
+  onDuplicate: () => void;
+  onEdit: (version?: ManejoDesign) => void;
+}) {
   const [showPlots, setShowPlots] = useState(false);
+  const [versions, setVersions] = useState<Version[] | null>(null);
+  const [versionError, setVersionError] = useState("");
   const area = designArea(design);
   const products = design.products.filter((product) => group === "Todos" || product.group === group);
   const applications = design.applications.filter((application) => products.some((product) => (product.doses[application.key] || 0) > 0));
@@ -306,22 +294,14 @@ function DesignDetail({ entry, group }: { entry: Entry; group: string }) {
   }, new Map<string, { plots: number; area: number }>())].sort((a, b) => b[1].area - a[1].area);
   const units = [...new Set(applications.map((application) => application.unit))];
 
-  const row = (product: ManejoProduct) => {
-    const perHectare = hectareDose(product, applications);
-    const volume = productVolume(product, applications, area);
-    return (
-      <tr key={`${product.group}-${product.product}`}>
-        <th className="sticky left-0 z-10 bg-white px-3 py-2 text-left font-medium" scope="row">{product.product}</th>
-        {applications.map((application) => {
-          const value = product.doses[application.key];
-          return <td className={`px-2 py-2 text-center tabular-nums ${value ? "bg-emerald-50 font-semibold text-emerald-950" : "text-slate-300"}`} key={application.key}>{value ? dose.format(value) : "·"}</td>;
-        })}
-        <td className="px-3 py-2 text-right tabular-nums">{perHectare ? dose.format(perHectare) : "—"}</td>
-        <td className="px-3 py-2 text-right tabular-nums">{product.applications}</td>
-        {area ? <td className="px-3 py-2 text-right tabular-nums">{volume !== null ? whole.format(volume) : "—"}</td> : null}
-      </tr>
-    );
-  };
+  async function toggleVersions() {
+    if (versions) return setVersions(null);
+    try {
+      setVersions((await api<{ versions: Version[] }>(`&history=${encodeURIComponent(design.id)}`)).versions);
+    } catch (reason) {
+      setVersionError(reason instanceof Error ? reason.message : "Falha ao carregar versões.");
+    }
+  }
 
   return (
     <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-label={`Manejo ${design.name}`}>
@@ -329,7 +309,11 @@ function DesignDetail({ entry, group }: { entry: Entry; group: string }) {
         <div>
           <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{design.culture} · {design.family} · {formatLabels[design.format]}</p>
           <h3 className="mt-1 text-lg font-semibold">{design.name}</h3>
-          <p className="mt-1 text-xs text-slate-500">{file.fileName} › aba {design.sheet}{design.note ? ` · ${design.note}` : ""}</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Versão {design.revision} · {design.updatedBy}{design.updatedAt ? ` em ${dateTime.format(new Date(design.updatedAt))}` : ""}
+            {design.source ? ` · origem: ${design.source}` : ""}
+            {design.note ? ` · ${design.note}` : ""}
+          </p>
         </div>
         <dl className="grid grid-cols-3 gap-3 text-sm">
           <div><dt className="text-xs text-slate-500">Aplicações</dt><dd className="font-semibold tabular-nums">{applications.length}</dd></div>
@@ -337,6 +321,34 @@ function DesignDetail({ entry, group }: { entry: Entry; group: string }) {
           <div><dt className="text-xs text-slate-500">Área</dt><dd className="font-semibold tabular-nums">{area ? `${whole.format(area)} ha` : "—"}</dd></div>
         </dl>
       </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {isAdmin ? (
+          <>
+            <button className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => onEdit()} type="button">Editar</button>
+            <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" disabled={busy} onClick={onDuplicate} type="button">Duplicar</button>
+          </>
+        ) : null}
+        <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => void exportBook([design], `manejo-${slug(design.culture)}-${slug(design.name)}.xlsx`)} type="button">Exportar este manejo</button>
+        <button aria-expanded={Boolean(versions)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => void toggleVersions()} type="button">{versions ? "Ocultar versões" : "Versões"}</button>
+        {isAdmin ? <button className="rounded-lg border border-rose-300 px-3 py-1.5 text-sm font-semibold text-rose-800" disabled={busy} onClick={onDelete} type="button">Excluir</button> : null}
+      </div>
+      {versionError ? <p className="mt-2 text-sm text-rose-800">{versionError}</p> : null}
+      {versions ? (
+        <ul className="mt-3 grid gap-1 rounded-xl border border-slate-200 p-3 text-sm" aria-label="Versões">
+          {versions.map((version) => (
+            <li className="flex flex-wrap items-center justify-between gap-2" key={version.revision}>
+              <span>
+                <strong>Versão {version.revision}</strong> · {version.updatedBy} · {dateTime.format(new Date(version.updatedAt))}
+                {version.revision === design.revision ? <span className="ml-1 text-xs text-emerald-800">(atual)</span> : null}
+                <span className="block text-xs text-slate-500">{version.design.products.length} produtos · {version.design.applications.length} aplicações · {version.design.plots.length} talhões</span>
+              </span>
+              {isAdmin && version.revision !== design.revision ? (
+                <button className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold" onClick={() => onEdit(version.design)} type="button">Restaurar (abre a edição)</button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {products.length ? (
         <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
@@ -361,24 +373,38 @@ function DesignDetail({ entry, group }: { entry: Entry; group: string }) {
                 {byGroup.length > 1 ? (
                   <tr><th className="sticky left-0 bg-slate-100 px-3 py-1.5 text-left text-xs font-bold uppercase text-slate-600" colSpan={applications.length + (area ? 4 : 3)} scope="rowgroup">{name}</th></tr>
                 ) : null}
-                {products.filter((product) => product.group === name).map(row)}
+                {products.filter((product) => product.group === name).map((product) => {
+                  const perHectare = hectareDose(product, applications);
+                  const volume = productVolume(product, applications, area);
+                  return (
+                    <tr key={`${product.group}-${product.product}`}>
+                      <th className="sticky left-0 z-10 bg-white px-3 py-2 text-left font-medium" scope="row">{product.product}</th>
+                      {applications.map((application) => {
+                        const value = product.doses[application.key];
+                        return <td className={`px-2 py-2 text-center tabular-nums ${value ? "bg-emerald-50 font-semibold text-emerald-950" : "text-slate-300"}`} key={application.key}>{value ? dose.format(value) : "·"}</td>;
+                      })}
+                      <td className="px-3 py-2 text-right tabular-nums">{perHectare ? dose.format(perHectare) : "—"}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{product.applications}</td>
+                      {area ? <td className="px-3 py-2 text-right tabular-nums">{volume !== null ? whole.format(volume) : "—"}</td> : null}
+                    </tr>
+                  );
+                })}
               </tbody>
             ))}
           </table>
         </div>
       ) : (
-        <p className="mt-4 text-sm text-slate-500">Nenhum produto deste grupo neste manejo.</p>
+        <p className="mt-4 text-sm text-slate-500">Nenhum produto {group === "Todos" ? "" : "deste grupo "}neste manejo.</p>
       )}
       <p className="mt-2 text-xs text-slate-500">
-        Doses {units.includes("dose/100 kg") ? "por hectare e, no tratamento de semente, por 100 kg de semente" : "por hectare"}, como estão na planilha.
-        {area ? " Volume = soma das doses por hectare × área dos talhões." : design.format === "receita" ? " O arquivo não informa os talhões deste manejo; por isso não há volume." : ""}
+        Doses {units.includes("dose/100 kg") ? "por hectare e, no tratamento de semente, por 100 kg de semente" : "por hectare"}.
+        {area ? " Volume = soma das doses por hectare × área dos talhões." : " Sem talhões cadastrados neste manejo, por isso não há volume."}
       </p>
 
       {design.varieties.length ? (
         <section className="mt-4">
           <h4 className="text-sm font-semibold">{design.format === "variedade" ? "Variedades que seguem este manejo" : "Variedades nos talhões"}</h4>
           <p className="mt-1 text-sm text-slate-700">{design.varieties.join(" · ")}</p>
-          {design.note && design.format === "variedade" ? <p className="mt-1 text-xs text-slate-500">Tecnologias: {design.note}</p> : null}
         </section>
       ) : null}
 
@@ -421,5 +447,173 @@ function DesignDetail({ entry, group }: { entry: Entry; group: string }) {
         </section>
       ) : null}
     </article>
+  );
+}
+
+function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, onChange, onSave, productNames }: {
+  allGroups: string[];
+  busy: boolean;
+  cultures: string[];
+  draft: Draft;
+  families: string[];
+  onCancel: () => void;
+  onChange: (draft: Draft) => void;
+  onSave: () => void;
+  productNames: string[];
+}) {
+  const [showPlots, setShowPlots] = useState(draft.plots.length > 0 && draft.plots.length <= 40);
+  const set = (changes: Partial<Draft>) => onChange({ ...draft, ...changes });
+  const setApplication = (key: string, changes: Partial<ManejoApplication>) => set({ applications: draft.applications.map((application) => (application.key === key ? { ...application, ...changes } : application)) });
+  const setProduct = (index: number, changes: Partial<DraftProduct>) => set({ products: draft.products.map((product, i) => (i === index ? { ...product, ...changes } : product)) });
+  const setPlot = (index: number, changes: Partial<ManejoPlot>) => set({ plots: draft.plots.map((plot, i) => (i === index ? { ...plot, ...changes } : plot)) });
+  const preview = fromDraft(draft);
+  const area = designArea(preview);
+  const addApplication = () => {
+    let n = draft.applications.length;
+    while (draft.applications.some((application) => application.key === `n${n}`)) n += 1;
+    set({ applications: [...draft.applications, { key: `n${n}`, label: `Aplicação ${draft.applications.length + 1}`, timing: "", dae: null, unit: "dose/ha" }] });
+  };
+  const removeApplication = (key: string) => {
+    const used = draft.products.some((product) => parseDose(product.doses[key]) > 0);
+    if (used && !window.confirm("Esta aplicação tem doses preenchidas. Remover mesmo assim?")) return;
+    set({ applications: draft.applications.filter((application) => application.key !== key), products: draft.products.map((product) => ({ ...product, doses: Object.fromEntries(Object.entries(product.doses).filter(([k]) => k !== key)) })) });
+  };
+  const sortByDae = () => set({ applications: [...draft.applications].sort((a, b) => (a.dae ?? 99999) - (b.dae ?? 99999)) });
+  const duplicates = draft.products.filter((product, index) => product.product.trim() && draft.products.findIndex((other) => other.product.trim().toUpperCase() === product.product.trim().toUpperCase() && other.group.trim().toLowerCase() === product.group.trim().toLowerCase()) !== index);
+
+  return (
+    <form
+      aria-label="Editar manejo"
+      className="grid min-w-0 gap-4 rounded-2xl border border-emerald-300 bg-white p-5 shadow-sm [&>*]:min-w-0"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave();
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-lg font-semibold">{draft.id ? `Editando: ${draft.name}` : "Novo manejo"}</h3>
+        <p className="text-xs text-slate-500">{draft.id ? `Baseado na versão ${draft.revision}. Ao salvar, vira a versão ${draft.revision + 1}.` : "Será criado ao salvar."}</p>
+      </div>
+      <datalist id="manejo-cultures">{cultures.map((item) => <option key={item} value={item} />)}</datalist>
+      <datalist id="manejo-families">{families.map((item) => <option key={item} value={item} />)}</datalist>
+      <datalist id="manejo-groups">{allGroups.map((item) => <option key={item} value={item} />)}</datalist>
+      <datalist id="manejo-products">{productNames.map((item) => <option key={item} value={item} />)}</datalist>
+      <div className="grid gap-3 md:grid-cols-4">
+        <label className="grid gap-1 text-sm font-semibold">Nome<input className={input} maxLength={120} onChange={(event) => set({ name: event.target.value })} required value={draft.name} /></label>
+        <label className="grid gap-1 text-sm font-semibold">Cultura<input className={input} list="manejo-cultures" maxLength={60} onChange={(event) => set({ culture: event.target.value })} required value={draft.culture} /></label>
+        <label className="grid gap-1 text-sm font-semibold">Família<input className={input} list="manejo-families" maxLength={40} onChange={(event) => set({ family: event.target.value })} value={draft.family} /></label>
+        <label className="grid gap-1 text-sm font-semibold">Observação<input className={input} maxLength={300} onChange={(event) => set({ note: event.target.value })} value={draft.note} /></label>
+      </div>
+
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-sm font-semibold">Produtos e doses</h4>
+          <div className="flex gap-2">
+            <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={sortByDae} type="button">Ordenar aplicações por DAE</button>
+            <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={addApplication} type="button">+ Aplicação</button>
+          </div>
+        </div>
+        <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200">
+          <table className="text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-600">
+              <tr>
+                <th className="sticky left-0 z-10 bg-slate-50 px-2 py-2 text-left font-semibold">Grupo</th>
+                <th className="px-2 py-2 text-left font-semibold">Produto</th>
+                {draft.applications.map((application) => (
+                  <th className="min-w-[120px] px-1 py-2 align-top font-normal" key={application.key}>
+                    <div className="grid gap-1">
+                      <input aria-label="Nome da aplicação" className={`${input} font-semibold`} onChange={(event) => setApplication(application.key, { label: event.target.value })} value={application.label} />
+                      <div className="flex gap-1">
+                        <input aria-label="DAE" className={`${input} w-16`} onChange={(event) => {
+                          const raw = event.target.value.trim();
+                          const dae = raw === "" ? null : Number(raw);
+                          setApplication(application.key, { dae: dae !== null && Number.isFinite(dae) ? dae : null, timing: dae !== null && Number.isFinite(dae) ? `${dae} DAE` : application.timing.replace(/^-?\d+ DAE$/, "") });
+                        }} placeholder="DAE" step={1} type="number" value={application.dae ?? ""} />
+                        <select aria-label="Unidade" className={`${input} px-1`} onChange={(event) => setApplication(application.key, { unit: event.target.value })} value={application.unit}>
+                          <option value="dose/ha">/ha</option>
+                          <option value="dose/100 kg">/100 kg</option>
+                        </select>
+                        <button aria-label={`Remover ${application.label}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => removeApplication(application.key)} type="button">×</button>
+                      </div>
+                    </div>
+                  </th>
+                ))}
+                <th className="px-2 py-2 text-right font-semibold">Total/ha</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {draft.products.map((product, index) => (
+                <tr key={index}>
+                  <td className="sticky left-0 z-10 bg-white px-1 py-1"><input aria-label="Grupo" className={`${input} w-32`} list="manejo-groups" onChange={(event) => setProduct(index, { group: event.target.value })} value={product.group} /></td>
+                  <td className="px-1 py-1"><input aria-label="Produto" className={`${input} w-48`} list="manejo-products" onChange={(event) => setProduct(index, { product: event.target.value })} value={product.product} /></td>
+                  {draft.applications.map((application) => (
+                    <td className="px-1 py-1" key={application.key}>
+                      <input
+                        aria-label={`Dose de ${product.product || "produto"} em ${application.label}`}
+                        className={`${input} w-full text-center ${parseDose(product.doses[application.key]) ? "bg-emerald-50 font-semibold" : ""}`}
+                        inputMode="decimal"
+                        onChange={(event) => setProduct(index, { doses: { ...product.doses, [application.key]: event.target.value } })}
+                        value={product.doses[application.key] === undefined || product.doses[application.key] === 0 ? "" : String(product.doses[application.key]).replace(".", ",")}
+                      />
+                    </td>
+                  ))}
+                  <td className="px-2 py-1 text-right tabular-nums">{dose.format(hectareDose(preview.products[index], preview.applications)) || "—"}</td>
+                  <td className="px-1"><button aria-label={`Remover ${product.product || "produto"}`} className="px-2 text-slate-400 hover:text-rose-700" onClick={() => set({ products: draft.products.filter((_, i) => i !== index) })} type="button">×</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <button className="mt-2 rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => set({ products: [...draft.products, { group: draft.products.at(-1)?.group || draft.family, product: "", doses: {}, total: 0, applications: 0 }] })} type="button">+ Produto</button>
+        {duplicates.length ? <p className="mt-2 text-sm text-rose-800">Produto repetido no mesmo grupo: {duplicates.map((product) => product.product).join(", ")}.</p> : null}
+        <p className="mt-1 text-xs text-slate-500">Dose em branco ou zero = produto não aplicado naquela aplicação. Use vírgula ou ponto para decimais.</p>
+      </section>
+
+      <section>
+        <label className="grid gap-1 text-sm font-semibold">
+          Variedades (uma por linha)
+          <textarea className={`${input} min-h-[70px] font-normal`} onChange={(event) => set({ varieties: event.target.value.split("\n") })} value={draft.varieties.join("\n")} />
+        </label>
+      </section>
+
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-sm font-semibold">Talhões ({draft.plots.filter((plot) => plot.plot.trim()).length} · {whole.format(area)} ha)</h4>
+          <div className="flex gap-2">
+            <button aria-expanded={showPlots} className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => setShowPlots(!showPlots)} type="button">{showPlots ? "Ocultar talhões" : "Editar talhões"}</button>
+            <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => { setShowPlots(true); set({ plots: [...draft.plots, { nucleus: draft.plots.at(-1)?.nucleus || "", farm: draft.plots.at(-1)?.farm || "", plot: "", area: 0, variety: "", tech: "" }] }); }} type="button">+ Talhão</button>
+          </div>
+        </div>
+        {showPlots ? (
+          <div className="mt-2 max-h-[420px] overflow-auto rounded-xl border border-slate-200">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600">
+                <tr>{["Núcleo", "Fazenda", "Talhão", "Área (ha)", "Variedade", "Tecnologia", ""].map((head) => <th className="px-2 py-2 text-left font-semibold" key={head}>{head}</th>)}</tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {draft.plots.map((plot, index) => (
+                  <tr key={index}>
+                    <td className="px-1 py-1"><input aria-label="Núcleo" className={`${input} w-24`} onChange={(event) => setPlot(index, { nucleus: event.target.value })} value={plot.nucleus} /></td>
+                    <td className="px-1 py-1"><input aria-label="Fazenda" className={`${input} w-36`} onChange={(event) => setPlot(index, { farm: event.target.value })} value={plot.farm} /></td>
+                    <td className="px-1 py-1"><input aria-label="Talhão" className={`${input} w-24`} onChange={(event) => setPlot(index, { plot: event.target.value })} value={plot.plot} /></td>
+                    <td className="px-1 py-1"><input aria-label="Área" className={`${input} w-24 text-right`} inputMode="decimal" onChange={(event) => setPlot(index, { area: parseDose(event.target.value) })} value={plot.area || ""} /></td>
+                    <td className="px-1 py-1"><input aria-label="Variedade" className={`${input} w-44`} onChange={(event) => setPlot(index, { variety: event.target.value })} value={plot.variety} /></td>
+                    <td className="px-1 py-1"><input aria-label="Tecnologia" className={`${input} w-20`} onChange={(event) => setPlot(index, { tech: event.target.value })} value={plot.tech} /></td>
+                    <td className="px-1"><button aria-label={`Remover talhão ${plot.plot}`} className="px-2 text-slate-400 hover:text-rose-700" onClick={() => set({ plots: draft.plots.filter((_, i) => i !== index) })} type="button">×</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
+
+      <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-4">
+        <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy || duplicates.length > 0} type="submit">{busy ? "Salvando…" : "Salvar"}</button>
+        <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" disabled={busy} onClick={onCancel} type="button">Cancelar</button>
+        <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook([preview], `manejo-${slug(draft.culture)}-${slug(draft.name)}.xlsx`)} type="button">Exportar como está</button>
+      </div>
+    </form>
   );
 }

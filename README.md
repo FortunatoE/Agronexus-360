@@ -259,18 +259,14 @@ O site não aciona o SAP diretamente: um fluxo de nuvem consulta `POST /api/auto
 
 ## Desenho de manejo
 
-Tela **Desenho de manejo** (menu Análise): o desenho a ser seguido por cultura e grupo, lido das planilhas dos coordenadores (MANEJO SOJA, HERBICIDA SOJA, FUNGICIDA ALGODAO, TS e SULCO, COUNTER…). **Não se relaciona com o planejamento importado**: o planejamento do SAP é o lançamento desse desenho.
+Tela **Desenho de manejo** (menu Análise): o desenho a ser seguido por cultura e grupo. **Não se relaciona com o planejamento importado**: o planejamento do SAP é o lançamento desse desenho.
 
-> **Em teste na produção:** a tela e a rota só respondem aos usuários listados em `lib/feature-access.mjs` (pelo nome exibido ou login); os demais não veem o item no menu e recebem 403 na API. O envio pelo Power Automate (token) continua aceito.
+> **Em teste na produção:** a tela e a rota só respondem aos usuários listados em `lib/feature-access.mjs` (pelo nome exibido ou login); os demais não veem o item no menu e recebem 403 na API.
 
-- Navegação: cultura → grupo de produto → manejo; grade com produtos nas linhas e aplicações (com DAE) nas colunas, total por hectare, número de aplicações e volume (dose × área) quando o arquivo informa os talhões.
-- Três formatos reconhecidos pelos cabeçalhos, não por posição fixa (`lib/manejo-parse.ts`):
-  - **receita**: `GRUPO | PRODUTO | … | APLIC. 01…`, com o DAE na linha de cima; a aba `PLANEJAMENTO` com colunas `AREA <nome>` define os talhões das variantes (ex.: Aphelenchoides, regenerativa);
-  - **por talhão**: `NUCLEO | FAZENDA | TL | AREA | …` e produtos, com a etapa e o DAE nas linhas de cima; talhões com as mesmas doses formam uma variante; a aba `PREMISSA` traduz a coluna no nome do produto;
-  - **por variedade**: `VARIEDADE | TEC` e produtos marcados com "X", com dose e etapa nas linhas de cima;
-  - além de TS/biológicos (dose por 100 kg de semente e no sulco).
-- Importação: botão na tela (administradores) ou pelo Power Automate na mesma rota `POST /api/imports?name=…` (o nome do arquivo começa com MANEJO, HERBICIDA, FUNGICIDA, TS e SULCO ou COUNTER). Arquivo idêntico é ignorado; reimportar substitui o anterior. Leitura (`GET /api/imports?kind=manejo`) para qualquer usuário logado.
-- Tabela: `agronexus_manejo_files` (um registro por arquivo, com os manejos já lidos).
+- **Editado na aplicação.** Administradores liberados criam, duplicam, editam e excluem manejos: produtos, doses por aplicação, aplicações (nome, DAE, unidade por ha ou por 100 kg de semente), talhões e variedades. Cada gravação gera uma versão (com autor e data); qualquer versão anterior pode ser restaurada. Duas pessoas editando o mesmo manejo: a segunda gravação é recusada e pede para recarregar.
+- **Exportação para Excel:** um manejo, a cultura ou tudo. Cada manejo vira uma aba no formato das planilhas (produtos × aplicações, total/ha, nº de aplicações e volume), mais as abas `Lista` (uma linha por produto × aplicação) e `Talhões`.
+- **Carga inicial:** os manejos vieram das planilhas dos coordenadores (MANEJO, HERBICIDA, FUNGICIDA, TS e SULCO, COUNTER), lidas por `lib/manejo-parse.ts` (formatos receita, por talhão e por variedade, reconhecidos pelos cabeçalhos). Cada manejo guarda a origem (arquivo e aba). As planilhas não são mais importadas, para não sobrescrever o que foi editado.
+- API em `/api/imports?kind=manejo` (GET lista e `&history=<id>`; POST `save` e `delete`), regras em `lib/manejo-model.ts`. Tabelas `agronexus_manejo_designs` e `agronexus_manejo_versions`.
 
 ## Motor de conciliação
 
