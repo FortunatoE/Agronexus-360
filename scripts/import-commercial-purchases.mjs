@@ -4,6 +4,11 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 
+// DESATIVADO: este script grava na linha "operacional", que a plataforma não usa mais.
+// Os dados não apareceriam no site. Precisa ser adaptado às seções antes de voltar a ser usado.
+console.error("Script desativado: ele grava no formato antigo da base e os dados não apareceriam na plataforma.");
+process.exit(1);
+
 const requestedPath = process.argv[2];
 const sourcePath = requestedPath ? resolve(requestedPath) : "";
 const dryRun = process.argv.includes("--dry-run");

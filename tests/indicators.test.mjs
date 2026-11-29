@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { baseStatus, freshnessStatus } from "../lib/data-freshness.ts";
-import { formatPercent, singleValue, summarizeByGroup } from "../lib/execution-indicators.ts";
-import { canonicalGroup } from "../lib/merchandise-group.ts";
+import { formatPercent, singleValue, summarizeByGroup, unplannedApplication } from "../lib/execution-indicators.ts";
+import { canonicalGroup, canonicalSubgroup } from "../lib/merchandise-group.ts";
 import { viewFromHash, viewHash } from "../lib/view-routing.ts";
 import { assertDirectConnection } from "./support/temp-neon.mjs";
 import { readFileSync } from "node:fs";
@@ -107,4 +107,19 @@ test("saldo é dividido entre as fazendas do fechamento", () => {
   // Metade já faturada: cada fazenda fica com metade.
   assert.deepEqual(splitByDestination(20117.5, "", farms).map((item) => item.balance), [10000, 10117.5]);
   assert.deepEqual(splitByDestination(900, "0714", []), [{ center: "0714", balance: 900 }]);
+});
+
+test("subgrupos que só diferem em maiúsculas são o mesmo", () => {
+  for (const value of ["Herbicida", " HERBICIDA ", "herbicida"]) assert.equal(canonicalSubgroup(value), "HERBICIDA");
+  for (const empty of ["", undefined, "sem subgrupo"]) assert.equal(canonicalSubgroup(empty), "Sem subgrupo");
+});
+
+test("aplicado sem planejamento é separado do percentual comparável", () => {
+  const result = unplannedApplication([
+    { planned: 100, applied: 40 },
+    { planned: 0, applied: 10 },
+    { planned: 50, applied: 0 },
+    { planned: 0, applied: 0 },
+  ]);
+  assert.deepEqual(result, { planned: 150, applied: 50, unplannedApplied: 10, count: 1, plannedOnlyApplied: 40 });
 });

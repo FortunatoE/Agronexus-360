@@ -40,3 +40,21 @@ export function formatPercent(value: number | null) {
     ? "n.a."
     : value.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%";
 }
+
+// Aplicado em linhas que não têm nada no Planejamento. A Visão geral soma esse
+// volume no "executado", mas não tem planejado correspondente para ele.
+export function unplannedApplication(rows: { planned: number; applied: number }[]) {
+  let planned = 0;
+  let applied = 0;
+  let unplannedApplied = 0;
+  let count = 0;
+  for (const row of rows) {
+    planned += row.planned;
+    applied += row.applied;
+    if (!row.planned && row.applied) {
+      unplannedApplied += row.applied;
+      count += 1;
+    }
+  }
+  return { planned, applied, unplannedApplied, count, plannedOnlyApplied: applied - unplannedApplied };
+}

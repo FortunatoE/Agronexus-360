@@ -563,7 +563,7 @@ node scripts/check-db.mjs
 ```
 
 > **Atenção:** os scripts abaixo foram feitos para o formato anterior, na linha `operacional`, que a aplicação não atualiza mais.
-> - **Não execute `import-commercial-purchases.mjs`**: ele grava na linha antiga. Os dados não aparecem na plataforma e o administrador passa a ver o aviso de gravação por versão antiga.
+> - `import-commercial-purchases.mjs` está **desativado**: ele grava na linha antiga, e os dados não apareceriam na plataforma.
 > - `compact-central-workspace.mjs` não funciona mais.
 > - `check-workspace-size.mjs`, `measure-compaction.mjs`, `summarize-workspace.mjs` e `verify-compact-workspace.mts` não refletem a base atual.
 
@@ -577,6 +577,8 @@ npm test
 
 - Os testes de regras (indicadores, saldo a faturar, idade da base, permissões de campos e rotas) rodam sem banco.
 - Os testes das APIs só rodam com `TEST_DATABASE_URL` apontando para um **banco de teste**, pela conexão direta, sem pooler. Sem essa variável, são pulados.
+
+A cada pull request e push no `main`, o GitHub Actions roda `npm test` e o build. A verificação sinaliza falhas, mas sozinha não impede o deploy da Vercel; para isso, trabalhe por pull request e exija a verificação aprovada antes do merge.
 
 Veja o guia em [docs/TESTES.md](docs/TESTES.md).
 

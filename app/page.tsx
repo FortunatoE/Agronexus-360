@@ -32,7 +32,7 @@ import {
 } from "@/lib/task-notification";
 import { base64ToBytes } from "@/lib/workspace-base64";
 import { baseStatus, elapsedLabel, freshnessStatus } from "@/lib/data-freshness";
-import { formatPercent, singleValue, summarizeByGroup } from "@/lib/execution-indicators";
+import { formatPercent, singleValue, summarizeByGroup, unplannedApplication } from "@/lib/execution-indicators";
 import { viewFromHash, viewHash } from "@/lib/view-routing";
 import { openClosingBalance, splitByDestination } from "@/lib/commercial-allocation";
 import { useDialogKeyboard } from "@/lib/use-dialog-keyboard";
@@ -4608,6 +4608,15 @@ export default function Home() {
     });
     return balances;
   }, [dimensions, farmToNucleus, stockRows]);
+  // O Planejamento aceita só linhas "Produto"; as de "Semente" ficam de fora.
+  const excludedSeedPlanLines = useMemo(
+    () =>
+      datasets.planejamento.filter(
+        (row) =>
+          headerKey(readText(row, "Classificação", "Classificacao", "Classificac�o", "Tipo")) === "SEMENTE",
+      ).length,
+    [datasets.planejamento],
+  );
   const ledger = useMemo(
     () =>
       buildReconciliation({
@@ -6176,6 +6185,8 @@ export default function Home() {
     return [...values.entries()]
       .map(([id, value]) => {
         const plannedVolume = value.plannedVolume || value.neededVolume;
+        // Sem linha no Planejamento, o "planejado" é a quantidade necessária do CN52.
+        const plannedFromNeed = !value.plannedVolume && value.neededVolume > 0;
         const plannedDose =
           value.plannedArea > 0 ? plannedVolume / value.plannedArea : null;
         const appliedDose =
@@ -6193,6 +6204,7 @@ export default function Home() {
           cycles: [...value.cycles].sort(),
           plannedDose,
           plannedVolume,
+          plannedFromNeed,
           appliedDose,
           volumeImpact,
         };
@@ -6279,6 +6291,8 @@ export default function Home() {
     [performanceRows],
   );
   const performanceGroup = singleValue(performanceRows, (row) => row.merchandiseGroup);
+  const performanceFromNeed = performanceRows.filter((row) => row.plannedFromNeed);
+  const performanceFromNeedVolume = performanceFromNeed.reduce((sum, row) => sum + row.plannedVolume, 0);
   const performanceMaterial = singleValue(performanceRows, (row) => row.standardMaterial);
 
   const provision = useMemo(() => {
@@ -10580,6 +10594,7 @@ export default function Home() {
     (sum, row) => sum + row.planned,
     0,
   );
+  const dashboardUnplanned = unplannedApplication(dashboardLedger);
   const totalApplied = dashboardLedger.reduce(
     (sum, row) => sum + row.applied,
     0,
@@ -10768,6 +10783,12 @@ export default function Home() {
             dashboardLedger.map((row) => ({ group: row.merchandiseGroup, planned: row.planned, applied: row.applied })),
           )}
         />
+        {dashboardUnplanned.unplannedApplied > 0 ? (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+            Do volume aplicado, <strong>{formatNumber(dashboardUnplanned.unplannedApplied)}</strong> estão em {formatNumber(dashboardUnplanned.count)} linha(s) sem Planejamento, mas entram no percentual abaixo. Comparando só o que tem Planejamento, a execução é de <strong>{percentageText(dashboardUnplanned.plannedOnlyApplied, dashboardUnplanned.planned)}</strong>.
+            {excludedSeedPlanLines ? ` O Planejamento tem ${formatNumber(excludedSeedPlanLines)} linhas classificadas como “Semente” que não entram no cálculo.` : ""}
+          </p>
+        ) : null}
         <div className="grid gap-3 md:grid-cols-3">
           <Card
             label="Execução de materiais · todos os ciclos"
@@ -11347,6 +11368,11 @@ export default function Home() {
             tone={performanceGroup !== null && performanceSummary.impact > 0 ? "amber" : "slate"}
           />
         </div>
+        {performanceFromNeed.length ? (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+            Do planejado nesta tela, <strong>{formatNumber(performanceFromNeedVolume)}</strong> vêm da Qtd. necessária do CN52, em {formatNumber(performanceFromNeed.length)} linha(s) sem Planejamento (marcadas com “CN52”). A Visão geral usa somente o Planejamento, por isso os percentuais das duas telas diferem.
+          </p>
+        ) : null}
         {performanceByGroup.length > 1 ? (
           <GroupExecutionList groups={performanceByGroup} onSelect={setGroupFilter} />
         ) : null}
@@ -11400,6 +11426,14 @@ export default function Home() {
                   </td>
                   <td className="px-3 py-3">
                     {formatNumber(row.plannedVolume)}
+                    {row.plannedFromNeed ? (
+                      <span
+                        className="ml-1 rounded border border-amber-200 bg-amber-50 px-1 text-xs font-semibold text-amber-900"
+                        title="Sem linha no Planejamento: valor da Qtd. necessária do CN52"
+                      >
+                        CN52
+                      </span>
+                    ) : null}
                   </td>
                   <td className="px-3 py-3">
                     {formatNumber(row.appliedVolume)}
