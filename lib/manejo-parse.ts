@@ -76,7 +76,7 @@ export function isManejoFileName(fileName: string) {
 
 export function manejoFileMeta(fileName: string) {
   const key = manejoFileKey(fileName);
-  const culture = /REGENERATIV/.test(key) ? "Soja regenerativa" : /SOJA/.test(key) ? "Soja" : /ALGOD/.test(key) ? "Algodão" : /MILHO/.test(key) ? "Milho" : "Várias culturas";
+  const culture = /SOJA|REGENERATIV/.test(key) ? "Soja" : /ALGOD/.test(key) ? "Algodão" : /MILHO/.test(key) ? "Milho" : "Várias culturas";
   const family = /^HERBICIDA/.test(key) ? "Herbicida" : /^FUNGICIDA/.test(key) ? "Fungicida" : /^TS E SULCO/.test(key) ? "TS e sulco" : /^COUNTER/.test(key) ? "Nematicida" : "Manejo";
   return { key, culture, family };
 }
@@ -398,14 +398,15 @@ export function parseManejoWorkbook(xlsx: XLSX, data: ArrayBuffer | Uint8Array, 
     const recipeRow = headerRowWhere(grid, (h) => h.includes("GRUPO") && h.includes("PRODUTO") && h.some((x) => /^APLIC|^PRE PLANTIO|^PRE EMERG/.test(x)));
     if (recipeRow >= 0) {
       const parsed = parseRecipe(grid, recipeRow);
-      const name = sheetLabel(text(sheetName).replace(/^MANEJO\b/i, "").replace(/_/g, " ").trim()) || "Padrão";
+      // A soja tem três manejos: Padrão, Aphelenchoides (aba própria) e Regenerativo (arquivo próprio).
+      const name = sheetLabel(text(sheetName).replace(/^MANEJO\b/i, "").replace(/_/g, " ").trim()) || (/REGENERATIV/.test(meta.key) ? "Regenerativo" : "Padrão");
       if (parsed.products.length) designs.push({ ...base(sheetName, name, "receita"), ...parsed, plots: [], varieties: [] });
       else warnings.push(`${sheetName}: receita sem doses preenchidas.`);
       continue;
     }
     if (headerRowWhere(grid, (h) => h.includes("PRODUTO") && h.some((x) => /100 ?KG/.test(x))) >= 0) {
       const parsed = parseTreatment(grid);
-      if (parsed.products.length) designs.push({ ...base(sheetName, "TS e biológicos", "tratamento"), ...parsed, plots: [], varieties: [] });
+      if (parsed.products.length) designs.push({ ...base(sheetName, /REGENERATIV/.test(meta.key) ? "TS e biológicos (regenerativo)" : "TS e biológicos", "tratamento"), ...parsed, plots: [], varieties: [] });
       continue;
     }
     const varietyRow = headerRowWhere(grid, (h) => h.includes("VARIEDADE") && h.includes("TEC") && !h.includes("TL"));

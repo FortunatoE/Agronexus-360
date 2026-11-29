@@ -14,7 +14,7 @@ function workbook(sheets) {
 test("nomes de arquivo do desenho de manejo", () => {
   for (const name of ["MANEJO SOJA.xlsx", "HERBICIDA ALGODÃO.xlsx", "FUNGICIDA SOJA.xlsm", "TS e SULCO - SOJA.xlsx", "COUNTER e VERANGO - Planejamento.xlsx"]) assert.ok(isManejoFileName(name), name);
   for (const name of ["MB52.xlsx", "~$MANEJO SOJA.xlsx", "PLANEJAMENTO.xlsx", "MANEJO.rar"]) assert.equal(isManejoFileName(name), false, name);
-  assert.deepEqual(manejoFileMeta("MANEJO REGENERATIVO - SOJA .xlsx").culture, "Soja regenerativa");
+  assert.deepEqual(manejoFileMeta("MANEJO REGENERATIVO - SOJA .xlsx").culture, "Soja", "regenerativo é um dos manejos da soja");
   assert.deepEqual(manejoFileMeta("HERBICIDA ALGODÃO.xlsx"), { key: "HERBICIDA ALGODAO", culture: "Algodão", family: "Herbicida" });
 });
 
