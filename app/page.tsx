@@ -75,6 +75,7 @@ import {
 import { DimensionUpload } from "@/components/dimension-upload";
 import { FarmTransfers } from "@/components/farm-transfers";
 import { EmailRoutines } from "@/components/email-routines";
+import { importWarnings } from "@/lib/import-parse";
 import {
   emptyDimensionBundle,
   normalizeMaterial,
@@ -1688,42 +1689,6 @@ async function parseImportFile(
       );
     },
   );
-}
-function importWarnings(rows: Row[], source: SourceKey) {
-  const materialRequired = source !== "planejamento" && source !== "execucao";
-  let missingMaterial = 0;
-  let missingQuantity = 0;
-  rows.forEach((row) => {
-    const material = readText(
-      row,
-      "Produto",
-      "Texto breve material",
-      "Descrição Material",
-      "Descricao Material",
-      "Descrição Produto",
-      "Descricao Produto",
-      "Texto material",
-    );
-    const quantity = readText(
-      row,
-      "Quantidade",
-      "Qt. Solicitada",
-      "Qt Solicitada",
-      "Saldo",
-      "Util.livre",
-      "Saldo Forn",
-      "Qtd.pedido",
-      "Qtde. talhão",
-      "Qtd.retirada",
-    );
-    if (materialRequired && !material) missingMaterial += 1;
-    if (material && !quantity) missingQuantity += 1;
-  });
-  return {
-    missingMaterial,
-    missingQuantity,
-    total: missingMaterial + missingQuantity,
-  };
 }
 
 

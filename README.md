@@ -233,6 +233,18 @@ O cliente mantém uma cópia sem as planilhas no IndexedDB, como apoio de interf
 
 > Dimensões e Planejamento são bases de referência: não devem receber o aviso de atraso como se fossem fontes de execução diária.
 
+### Importação automática (Power Automate)
+
+Além da tela, os arquivos podem chegar por `POST /api/imports?name=<arquivo>&modified=<data ISO>`, com o conteúdo `.xlsx` no corpo e o cabeçalho `Authorization: Bearer <IMPORT_TOKEN>`. Um fluxo do Power Automate observa a pasta do SharePoint onde a extração do SAP salva os arquivos e envia cada arquivo novo.
+
+- A fonte é reconhecida pelo nome do arquivo (`MB52`, `MB5T`, `CN52`, `ZPS007`, `ZMM_BATCH`, `PEDIDOS PENDENTES`, `PEDIDOS COMPRA`, `PLANEJAMENTO`, `Estoque webAgil`, `Relação de solicitação webAgil`). Outros nomes são ignorados sem erro.
+- A leitura usa o mesmo código do worker da tela (`lib/import-parse.ts`), então o resultado é igual ao da importação manual.
+- Arquivo idêntico ao último importado é ignorado; planilha vazia ou ilegível é recusada sem alterar a base.
+- Cada carga entra no histórico de importações (origem "Power Automate") e na auditoria.
+- Limite de 4,4 MB por arquivo (limite de requisição da Vercel).
+
+`IMPORT_TOKEN` é um texto aleatório de pelo menos 24 caracteres, cadastrado em **Production** na Vercel e no fluxo. Sem ele, a rota responde 503.
+
 ## Motor de conciliação
 
 <p align="center">

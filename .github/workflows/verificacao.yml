@@ -25,4 +25,4 @@ jobs:
       # As funções em api/ usam um arquivo gerado a partir de lib/. Ele precisa
       # estar atualizado no commit (rode `npm run build:server` antes).
       - run: npm run build:server
-      - run: git diff --exit-code -- api/_generated
+      - run: test -z "$(git status --porcelain -- api/_generated)" || (git status --porcelain -- api/_generated; exit 1)

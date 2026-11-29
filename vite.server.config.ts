@@ -1,7 +1,7 @@
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 
-// Gera as regras das rotinas de e-mail para as funções em api/. As funções da
+// Gera as regras das rotinas de e-mail e da importação para as funções em api/. As funções da
 // Vercel não resolvem o atalho "@/", por isso o arquivo é compilado e versionado.
 // Depois de alterar lib/, rode `npm run build:server`; a verificação no GitHub
 // falha se o arquivo gerado estiver desatualizado.
@@ -13,12 +13,22 @@ export default defineConfig({
     },
   },
   build: {
-    ssr: "lib/email-routines.ts",
+    ssr: true,
     outDir: "api/_generated",
     emptyOutDir: true,
     minify: false,
     rollupOptions: {
-      output: { entryFileNames: "email-routines.mjs", banner: "// Arquivo gerado por `npm run build:server`. Não edite à mão." },
+      input: {
+        "email-routines": "lib/email-routines.ts",
+        "import-parse": "lib/import-parse.ts",
+      },
+      // O xlsx vem do node_modules da função, sem ser copiado para cá.
+      external: ["xlsx"],
+      output: {
+        entryFileNames: "[name].mjs",
+        chunkFileNames: "shared.mjs",
+        banner: "// Arquivo gerado por `npm run build:server`. Não edite à mão.",
+      },
     },
   },
 });

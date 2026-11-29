@@ -48,6 +48,9 @@
     },
     "api/routines.js": {
       "maxDuration": 60
+    },
+    "api/imports.js": {
+      "maxDuration": 60
     }
   }
 }
