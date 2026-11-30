@@ -5,6 +5,8 @@ import { designArea, hectareDose, productVolume, type ManejoApplication, type Ma
 import { designGrid, designPlotRows, designRows, sheetName, type StoredDesign } from "@/lib/manejo-model";
 import { coverageModes, coverageOptions, describeCoverage, normalizeCoverage, resolveCoverage, type Coverage, type ResolvedCoverage } from "@/lib/manejo-coverage";
 import type { PlotBase } from "@/lib/plot-base";
+import { positioningExport, type Positioning } from "@/lib/herbicide-positioning";
+import { HerbicidePositioning } from "@/components/herbicide-positioning";
 
 type DraftProduct = Omit<ManejoProduct, "doses"> & { doses: Record<string, number | string> };
 type Draft = Omit<StoredDesign, "products"> & { products: DraftProduct[] };
@@ -16,7 +18,7 @@ const groupOrder = ["Herbicida", "Fungicida", "Inseticida", "Nematicida", "TS e 
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const dose = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
 const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
-const formatLabels: Record<ManejoDesign["format"], string> = { receita: "Receita", talhao: "Por talhão", variedade: "Por variedade", tratamento: "TS e sulco" };
+const formatLabels: Record<ManejoDesign["format"], string> = { receita: "Receita", talhao: "Por talhão", variedade: "Por variedade", tratamento: "TS e sulco", posicionamento: "Posicionamento por talhão" };
 const orderOf = (list: string[], value: string) => (list.indexOf(value) < 0 ? 99 : list.indexOf(value));
 const input = "rounded-lg border border-slate-300 px-2 py-1 text-sm";
 
@@ -54,11 +56,16 @@ const fromDraft = (draft: Draft): StoredDesign => ({
   }),
 });
 
-async function exportBook(designs: StoredDesign[], fileName: string) {
+async function exportBook(designs: StoredDesign[], fileName: string, base: PlotBase | null = null) {
   const XLSX = await import("xlsx");
   const book = XLSX.utils.book_new();
   const used = new Set<string>(["lista", "talhões"]);
   for (const design of designs) {
+    // Posicionamento: a planilha talhão a talhão (precisa da base de talhões).
+    if (design.format === "posicionamento") {
+      if (base && design.positioning) XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(positioningExport(design.positioning, base).plots), sheetName(`${design.culture.slice(0, 4)} ${design.name}`, used));
+      continue;
+    }
     const sheet = XLSX.utils.aoa_to_sheet(designGrid(design));
     sheet["!cols"] = [{ wch: 14 }, { wch: 26 }];
     XLSX.utils.book_append_sheet(book, sheet, sheetName(designs.length === 1 ? "Manejo" : `${design.culture.slice(0, 4)} ${design.name}`, used));
@@ -137,6 +144,22 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
+  async function savePositioning(design: StoredDesign, positioning: Positioning) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ id: string; revision: number }>("", { action: "save", design: { ...rawOf(design), positioning }, baseRevision: rawOf(design).revision });
+      await reload();
+      setNotice(`“${design.name}” salvo (versão ${result.revision}).`);
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Falha ao salvar.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function remove(design: StoredDesign) {
     if (!window.confirm(`Excluir o manejo “${design.name}”? Ele continua no histórico de versões.`)) return;
     setBusy(true);
@@ -164,12 +187,12 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
           </p>
           <div className="flex flex-wrap gap-2">
             {inCulture.length ? (
-              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook(inCulture, `desenho-manejo-${slug(activeCulture)}.xlsx`)} type="button">
+              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook(inCulture, `desenho-manejo-${slug(activeCulture)}.xlsx`, plotBase)} type="button">
                 Exportar {activeCulture}
               </button>
             ) : null}
             {sorted.length ? (
-              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook(sorted, "desenho-manejo-completo.xlsx")} type="button">
+              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook(sorted, "desenho-manejo-completo.xlsx", plotBase)} type="button">
                 Exportar tudo
               </button>
             ) : null}
@@ -251,7 +274,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                           >
                             <span className="font-semibold">{design.name}</span>
                             <span className="block text-xs text-slate-500">
-                              {design.applications.length} aplicação(ões) · {design.products.length} produto(s)
+                              {design.format === "posicionamento" ? `${design.applications.length} etapas · posicionamento por talhão` : `${design.applications.length} aplicação(ões) · ${design.products.length} produto(s)`}
                               {design.plots.length ? ` · ${design.plots.length} talhões · ${whole.format(area)} ha` : ""}
                               {design.format === "variedade" ? ` · ${design.varieties.length} variedade(s)` : ""}
                             </span>
@@ -264,7 +287,9 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
               ))}
               {!visible.length ? <p className="text-sm text-slate-500">Nenhum manejo com {activeGroup.toLowerCase()} nesta cultura.</p> : null}
             </nav>
-            {selected ? (
+            {selected?.format === "posicionamento" ? (
+              <HerbicidePositioning base={plotBase} busy={busy} design={rawOf(selected)} isAdmin={isAdmin} key={selected.id} onSave={(positioning) => savePositioning(selected, positioning)} />
+            ) : selected ? (
               <DesignDetail
                 busy={busy}
                 coverage={resolved.get(selected.id)}

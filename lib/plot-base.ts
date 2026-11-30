@@ -10,6 +10,7 @@ export type BasePlot = {
   plot: string;
   area: number;
   system: string;
+  prevSystem: string;
   prevSoy: string;
   prevSafrinha: string;
   prevTech: string;
@@ -42,6 +43,7 @@ export const plotColumns: { key: keyof BasePlot; label: string; group: "Talhão"
   { key: "plot", label: "TL", group: "Talhão", kind: "text" },
   { key: "area", label: "AREA", group: "Talhão", kind: "number" },
   { key: "system", label: "CULTURA", group: "Talhão", kind: "text" },
+  { key: "prevSystem", label: "CULTURA SAFRA ANTERIOR", group: "Safra anterior", kind: "text" },
   { key: "prevSoy", label: "SOJA SAFRA ANTERIOR", group: "Safra anterior", kind: "text" },
   { key: "prevSafrinha", label: "SAFRINHA SAFRA ANTERIOR", group: "Safra anterior", kind: "text" },
   { key: "prevTech", label: "TEC", group: "Safra anterior", kind: "text" },
@@ -93,6 +95,7 @@ export function normalizePlot(input: Partial<Record<keyof BasePlot, unknown>>, i
     plot,
     area: number(input.area) ?? 0,
     system: clean(input.system, 60),
+    prevSystem: clean(input.prevSystem, 60),
     prevSoy: clean(input.prevSoy),
     prevSafrinha: clean(input.prevSafrinha),
     prevTech: clean(input.prevTech, 20),

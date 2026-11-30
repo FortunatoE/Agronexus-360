@@ -9,12 +9,13 @@
 // e ainda TS/biológicos (dose por 100 kg de semente e dose no sulco).
 import type * as XLSXModule from "xlsx";
 import type { Coverage } from "@/lib/manejo-coverage";
+import type { Positioning } from "@/lib/herbicide-positioning";
 
 type XLSX = typeof XLSXModule;
 type Cell = string | number | boolean | Date | null | undefined;
 type Grid = Cell[][];
 
-export type ManejoFormat = "receita" | "talhao" | "variedade" | "tratamento";
+export type ManejoFormat = "receita" | "talhao" | "variedade" | "tratamento" | "posicionamento";
 export type ManejoApplication = { key: string; label: string; timing: string; dae: number | null; unit: string };
 export type ManejoProduct = { group: string; product: string; doses: Record<string, number>; total: number; applications: number };
 export type ManejoPlot = { nucleus: string; farm: string; plot: string; area: number; variety: string; tech: string };
@@ -32,6 +33,8 @@ export type ManejoDesign = {
   note: string;
   // Regra de abrangência ligada à base de talhões (ausente = lista de talhões).
   coverage?: Coverage;
+  // Posicionamento talhão a talhão (formato "posicionamento", ex.: herbicida soja).
+  positioning?: Positioning;
 };
 export type ManejoFile = { key: string; fileName: string; culture: string; family: string; designs: ManejoDesign[]; warnings: string[] };
 

@@ -25,8 +25,13 @@ const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 const input = "w-full min-w-0 rounded-md border border-slate-300 px-1.5 py-0.5 text-xs";
 const hiddenColumnsKey = "agronexus:talhoes:colunas-ocultas";
 const seasonTitle: Record<string, string> = { Soja: "Safra", Safrinha: "Safrinha" };
+// Cultura da safrinha pelo sistema do talhão: "SOJA + ALGODÃO" → "ALGODÃO"; "CAPIM" fica "CAPIM".
+const safrinhaCropOf = (plot: BasePlot) => {
+  const parts = plot.system.split("+").map((part) => part.trim()).filter(Boolean);
+  return (parts.length > 1 ? parts.slice(1).join(" + ") : parts[0] || "").toLocaleUpperCase("pt-BR");
+};
 const groupColors: Record<string, string> = { Talhão: "bg-slate-100", Soja: "bg-emerald-100", Safrinha: "bg-amber-100", "Safra anterior": "bg-slate-50" };
-const widths: Partial<Record<keyof BasePlot, string>> = { soyManejo: "w-40", nucleus: "w-20", farm: "w-32", plot: "w-20", area: "w-16", system: "w-36", soy: "w-48", safrinha: "w-40", prevSoy: "w-44", prevSafrinha: "w-40", varietyBJ: "w-44", plantingDate: "w-28", harvestDate: "w-28" };
+const widths: Partial<Record<keyof BasePlot, string>> = { prevSystem: "w-36", soyManejo: "w-40", nucleus: "w-20", farm: "w-32", plot: "w-20", area: "w-16", system: "w-36", soy: "w-48", safrinha: "w-40", prevSoy: "w-44", prevSafrinha: "w-40", varietyBJ: "w-44", plantingDate: "w-28", harvestDate: "w-28" };
 
 async function api<T>(query = "", body?: object): Promise<T> {
   const response = await fetch(`/api/imports?kind=talhoes${query}`, body
@@ -89,6 +94,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showSeedBE, setShowSeedBE] = useState(false);
+  const [safrinhaCrop, setSafrinhaCrop] = useState("");
   const [versions, setVersions] = useState<Version[] | null>(null);
   const newPlots = useRef(0);
 
@@ -195,7 +201,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   const addPlot = () => {
     if (!draft) return;
     const template = visible.at(-1);
-    setDraft({ ...draft, plots: [...draft.plots, { id: `novo-${draft.plots.length}-${(newPlots.current += 1)}`, nucleus: nucleus || template?.nucleus || "", farm: farm || template?.farm || "", plot: "", area: 0, system: template?.system || "", prevSoy: "", prevSafrinha: "", prevTech: "", soy: "", soyManejo: "Padrão", soyTech: "", sts: null, seedsPerMeter: null, nucleusBJ: "", varietyBJ: "", plantingDate: "", harvestDate: "", safrinha: "", safrinhaTech: "", population: null, ownSeed: false }] });
+    setDraft({ ...draft, plots: [...draft.plots, { id: `novo-${draft.plots.length}-${(newPlots.current += 1)}`, nucleus: nucleus || template?.nucleus || "", farm: farm || template?.farm || "", plot: "", area: 0, system: template?.system || "", prevSystem: "", prevSoy: "", prevSafrinha: "", prevTech: "", soy: "", soyManejo: "Padrão", soyTech: "", sts: null, seedsPerMeter: null, nucleusBJ: "", varietyBJ: "", plantingDate: "", harvestDate: "", safrinha: "", safrinhaTech: "", population: null, ownSeed: false }] });
     setSearch("");
   };
 
@@ -383,11 +389,24 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
           {tab === "resumo" ? (
             <div className="grid gap-4 lg:grid-cols-2">
               {([["Soja por variedade", (plot: BasePlot) => plot.soy], ["Soja por tecnologia", (plot: BasePlot) => plot.soyTech], ["Safrinha por variedade", (plot: BasePlot) => plot.safrinha], ["Sistemas", (plot: BasePlot) => plot.system], ["Núcleos", (plot: BasePlot) => plot.nucleus], ["Safrinha por tecnologia", (plot: BasePlot) => plot.safrinhaTech]] as [string, (plot: BasePlot) => string][]).map(([title, pick]) => {
-                const rows = summarize(plots, pick);
+                const isSafrinha = title.startsWith("Safrinha");
+                const source = isSafrinha && safrinhaCrop ? plots.filter((plot) => safrinhaCropOf(plot) === safrinhaCrop) : plots;
+                const rows = summarize(source, pick);
                 const total = rows.reduce((sum, row) => sum + row.area, 0);
                 return (
                   <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" key={title}>
-                    <h3 className="text-sm font-semibold">{title}</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold">{title}</h3>
+                      {isSafrinha ? (
+                        <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                          Cultura da safrinha
+                          <select className="rounded-md border border-slate-300 px-1.5 py-0.5" onChange={(event) => setSafrinhaCrop(event.target.value)} value={safrinhaCrop}>
+                            <option value="">Todas</option>
+                            {[...new Set(plots.map(safrinhaCropOf))].filter(Boolean).sort().map((crop) => <option key={crop}>{crop}</option>)}
+                          </select>
+                        </label>
+                      ) : null}
+                    </div>
                     <table className="mt-2 w-full text-sm">
                       <thead className="text-xs uppercase text-slate-500"><tr><th className="py-1 text-left">Item</th><th className="py-1 text-right">Área (ha)</th><th className="py-1 text-right">%</th><th className="py-1 text-right">Talhões</th></tr></thead>
                       <tbody className="divide-y divide-slate-100">

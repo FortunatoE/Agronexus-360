@@ -1,11 +1,13 @@
 // Arquivo gerado por `npm run build:server`. Não edite à mão.
 import { normalizeCoverage } from "./manejo-coverage.mjs";
+import { normalizePositioning } from "./herbicide-positioning.mjs";
 //#region lib/manejo-model.ts
 var formats = [
 	"receita",
 	"talhao",
 	"variedade",
-	"tratamento"
+	"tratamento",
+	"posicionamento"
 ];
 var units = ["dose/ha", "dose/100 kg"];
 var clean = (value, max = 120) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -70,12 +72,41 @@ function normalizeDesign(input) {
 		tech: clean(plot?.tech, 40)
 	})).filter((plot) => plot.plot);
 	const varieties = [...new Set((Array.isArray(value.varieties) ? value.varieties : []).map((item) => clean(item, 80)).filter(Boolean))].slice(0, 200);
+	const format = formats.includes(value.format) ? value.format : "receita";
+	if (format === "posicionamento") {
+		const positioning = normalizePositioning(value.positioning);
+		return {
+			id: clean(value.id, 80),
+			culture,
+			family: clean(value.family, 40) || "Herbicida",
+			name,
+			format,
+			sheet: clean(value.sheet, 120),
+			applications: positioning.stages.map((stage) => ({
+				key: stage.key,
+				label: stage.label,
+				timing: stage.timing,
+				dae: stage.dae,
+				unit: "dose/ha"
+			})),
+			products: [],
+			plots: [],
+			varieties: [],
+			note: clean(value.note, 300),
+			coverage: normalizeCoverage({
+				mode: "cultura",
+				crop: "soja",
+				values: []
+			}),
+			positioning
+		};
+	}
 	return {
 		id: clean(value.id, 80),
 		culture,
 		family: clean(value.family, 40) || "Manejo",
 		name,
-		format: formats.includes(value.format) ? value.format : "receita",
+		format,
 		sheet: clean(value.sheet, 120),
 		applications,
 		products,

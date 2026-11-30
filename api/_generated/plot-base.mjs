@@ -38,6 +38,12 @@ var plotColumns = [
 		kind: "text"
 	},
 	{
+		key: "prevSystem",
+		label: "CULTURA SAFRA ANTERIOR",
+		group: "Safra anterior",
+		kind: "text"
+	},
+	{
 		key: "prevSoy",
 		label: "SOJA SAFRA ANTERIOR",
 		group: "Safra anterior",
@@ -160,6 +166,7 @@ function normalizePlot(input, index = 0) {
 		plot,
 		area: number(input.area) ?? 0,
 		system: clean(input.system, 60),
+		prevSystem: clean(input.prevSystem, 60),
 		prevSoy: clean(input.prevSoy),
 		prevSafrinha: clean(input.prevSafrinha),
 		prevTech: clean(input.prevTech, 20),

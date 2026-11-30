@@ -2,10 +2,11 @@
 // montagem das planilhas de exportação. Usado pela tela e pelo servidor.
 import type { ManejoApplication, ManejoDesign, ManejoFormat, ManejoPlot, ManejoProduct } from "@/lib/manejo-parse";
 import { normalizeCoverage } from "@/lib/manejo-coverage";
+import { normalizePositioning } from "@/lib/herbicide-positioning";
 
 export type StoredDesign = ManejoDesign & { revision: number; source: string; updatedBy: string; updatedAt: string };
 
-const formats: ManejoFormat[] = ["receita", "talhao", "variedade", "tratamento"];
+const formats: ManejoFormat[] = ["receita", "talhao", "variedade", "tratamento", "posicionamento"];
 const units = ["dose/ha", "dose/100 kg"];
 const clean = (value: unknown, max = 120) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const round = (value: number) => Math.round(value * 1e6) / 1e6;
@@ -69,12 +70,32 @@ export function normalizeDesign(input: unknown): Omit<ManejoDesign, "id"> & { id
     .filter((plot) => plot.plot);
   const varieties = [...new Set((Array.isArray(value.varieties) ? value.varieties : []).map((item) => clean(item, 80)).filter(Boolean))].slice(0, 200);
 
+  const format = formats.includes(value.format as ManejoFormat) ? (value.format as ManejoFormat) : "receita";
+  // Posicionamento: etapas e opções ficam em `positioning`; as aplicações espelham as etapas.
+  if (format === "posicionamento") {
+    const positioning = normalizePositioning(value.positioning);
+    return {
+      id: clean(value.id, 80),
+      culture,
+      family: clean(value.family, 40) || "Herbicida",
+      name,
+      format,
+      sheet: clean(value.sheet, 120),
+      applications: positioning.stages.map((stage) => ({ key: stage.key, label: stage.label, timing: stage.timing, dae: stage.dae, unit: "dose/ha" })),
+      products: [],
+      plots: [],
+      varieties: [],
+      note: clean(value.note, 300),
+      coverage: normalizeCoverage({ mode: "cultura", crop: "soja", values: [] }),
+      positioning,
+    };
+  }
   return {
     id: clean(value.id, 80),
     culture,
     family: clean(value.family, 40) || "Manejo",
     name,
-    format: formats.includes(value.format as ManejoFormat) ? (value.format as ManejoFormat) : "receita",
+    format,
     sheet: clean(value.sheet, 120),
     applications,
     products,
