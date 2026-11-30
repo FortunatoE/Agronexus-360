@@ -41,6 +41,7 @@ export async function ensureManejoSchema() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (design_id, revision)
     )`;
+    await db`ALTER TABLE agronexus_manejo_versions ADD COLUMN IF NOT EXISTS updated_login TEXT NOT NULL DEFAULT ''`;
   })().catch((error) => {
     schemaReady = undefined;
     throw error;
@@ -70,7 +71,7 @@ async function history(id) {
 
 const payloadOf = (design) => Object.fromEntries(Object.entries(design).filter(([key]) => key !== "id"));
 
-export async function saveDesign(input, baseRevision, actor) {
+export async function saveDesign(input, baseRevision, actor, login = "") {
   await ensureManejoSchema();
   const design = normalizeDesign(input);
   const db = sql();
@@ -79,7 +80,7 @@ export async function saveDesign(input, baseRevision, actor) {
     const payload = JSON.stringify(payloadOf(design));
     await db.transaction([
       db`INSERT INTO agronexus_manejo_designs (id, payload, revision, source, updated_by) VALUES (${id}, ${payload}::jsonb, 1, 'Criado na aplicação', ${actor})`,
-      db`INSERT INTO agronexus_manejo_versions (design_id, revision, payload, updated_by) VALUES (${id}, 1, ${payload}::jsonb, ${actor})`,
+      db`INSERT INTO agronexus_manejo_versions (design_id, revision, payload, updated_by, updated_login) VALUES (${id}, 1, ${payload}::jsonb, ${actor}, ${login})`,
     ]);
     return { id, revision: 1 };
   }
@@ -92,11 +93,11 @@ export async function saveDesign(input, baseRevision, actor) {
     RETURNING revision`;
   if (!updated[0]) throw fail(409, "Este manejo foi alterado por outra pessoa enquanto você editava. Recarregue para ver a versão atual.");
   const revision = Number(updated[0].revision);
-  await db`INSERT INTO agronexus_manejo_versions (design_id, revision, payload, updated_by) VALUES (${design.id}, ${revision}, ${payload}::jsonb, ${actor})`;
+  await db`INSERT INTO agronexus_manejo_versions (design_id, revision, payload, updated_by, updated_login) VALUES (${design.id}, ${revision}, ${payload}::jsonb, ${actor}, ${login})`;
   return { id: design.id, revision };
 }
 
-export async function deleteDesign(id, baseRevision, actor) {
+export async function deleteDesign(id, baseRevision, actor, login = "") {
   await ensureManejoSchema();
   const db = sql();
   const updated = await db`UPDATE agronexus_manejo_designs
@@ -104,8 +105,8 @@ export async function deleteDesign(id, baseRevision, actor) {
     WHERE id = ${String(id)} AND revision = ${Number(baseRevision)} AND deleted = FALSE
     RETURNING revision, payload`;
   if (!updated[0]) throw fail(409, "Este manejo foi alterado ou excluído por outra pessoa. Recarregue a tela.");
-  await db`INSERT INTO agronexus_manejo_versions (design_id, revision, payload, deleted, updated_by)
-    VALUES (${String(id)}, ${Number(updated[0].revision)}, ${JSON.stringify(updated[0].payload)}::jsonb, TRUE, ${actor})`;
+  await db`INSERT INTO agronexus_manejo_versions (design_id, revision, payload, deleted, updated_by, updated_login)
+    VALUES (${String(id)}, ${Number(updated[0].revision)}, ${JSON.stringify(updated[0].payload)}::jsonb, TRUE, ${actor}, ${login})`;
 }
 
 // Carga inicial a partir das planilhas: id estável por arquivo/aba/manejo; não sobrescreve o que já existe.
@@ -127,11 +128,18 @@ export async function seedDesigns(entries, actor) {
   return inserted;
 }
 
+// Login de quem alterou: gravado a cada versão; para versões antigas, recuperado pelo nome no cadastro.
+export async function loginsByName() {
+  const rows = await sql()`SELECT username, display_name FROM agronexus_users`;
+  return new Map(rows.map((row) => [String(row.display_name || "").trim().toLowerCase(), row.username]));
+}
+
 // Log: cada versão comparada com a anterior do mesmo manejo (o que mudou, quem, quando).
 export async function changeLog(limit = 200) {
   await ensureManejoSchema();
   const db = sql();
-  const recent = await db`SELECT design_id, revision, payload, deleted, updated_by, updated_at::text AS updated_at
+  const logins = await loginsByName();
+  const recent = await db`SELECT design_id, revision, payload, deleted, updated_by, updated_login, updated_at::text AS updated_at
     FROM agronexus_manejo_versions ORDER BY updated_at DESC, revision DESC LIMIT ${limit}`;
   const ids = [...new Set(recent.map((row) => row.design_id))];
   const all = ids.length ? await db`SELECT design_id, revision, payload FROM agronexus_manejo_versions WHERE design_id = ANY(${ids})` : [];
@@ -145,6 +153,7 @@ export async function changeLog(limit = 200) {
       id: `${row.design_id}|${revision}`,
       at: row.updated_at,
       by: row.updated_by,
+      login: row.updated_login || logins.get(String(row.updated_by || "").trim().toLowerCase()) || "",
       target: `${design.culture} · ${design.family} · ${design.name}`,
       revision,
       kind: row.deleted ? "excluído" : previous ? "alterado" : "criado",
@@ -187,9 +196,9 @@ export async function manejoHandler(request, response, url) {
     if (user.role !== "admin") return sendError(response, 403, "Apenas administradores podem alterar o planejamento de manejo.");
     const actor = user.display_name || user.name || user.username;
     const body = await jsonBody(request);
-    if (body.action === "save") return response.status(200).json(await saveDesign(body.design, body.baseRevision, actor));
+    if (body.action === "save") return response.status(200).json(await saveDesign(body.design, body.baseRevision, actor, user.username));
     if (body.action === "delete") {
-      await deleteDesign(body.id, body.baseRevision, actor);
+      await deleteDesign(body.id, body.baseRevision, actor, user.username);
       return response.status(200).json({ ok: true });
     }
     return sendError(response, 400, "Ação inválida.");

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 // Log de alterações do planejamento (manejos e base de talhões): o que mudou, quem e quando.
-type Entry = { source: "manejo" | "talhoes"; id: string; at: string; by: string; target: string; revision: number; kind: string; changes: string[] };
+type Entry = { source: "manejo" | "talhoes"; id: string; at: string; by: string; login?: string; target: string; revision: number; kind: string; changes: string[] };
 
 const dayFormat = new Intl.DateTimeFormat("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
 const timeFormat = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -41,9 +41,11 @@ export function PlanningLog({ initialSource = "", onClose }: { initialSource?: "
 
   const term = search.trim().toLocaleLowerCase("pt-BR");
   const people = [...new Set((entries || []).map((entry) => entry.by))].sort();
+  // Sem login: alteração feita por rotina (carga inicial, ajustes automáticos).
+  const who = (entry: Entry) => (entry.login ? `usuário ${entry.login}` : "ajuste automático");
   const shown = (entries || []).filter((entry) =>
     (!source || entry.source === source) && (!person || entry.by === person) &&
-    (!term || [entry.target, entry.by, ...entry.changes].join(" ").toLocaleLowerCase("pt-BR").includes(term)));
+    (!term || [entry.target, entry.by, entry.login || "", ...entry.changes].join(" ").toLocaleLowerCase("pt-BR").includes(term)));
   const days = [...new Set(shown.map((entry) => dayKey(entry.at)))];
 
   return (
@@ -66,7 +68,10 @@ export function PlanningLog({ initialSource = "", onClose }: { initialSource?: "
         <label className="grid gap-1 text-xs font-semibold">Quem alterou
           <select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setPerson(event.target.value)} value={person}>
             <option value="">Todos</option>
-            {people.map((item) => <option key={item}>{item}</option>)}
+            {people.map((item) => {
+              const login = (entries || []).find((entry) => entry.by === item && entry.login)?.login;
+              return <option key={item} value={item}>{login ? `${item} (${login})` : item}</option>;
+            })}
           </select>
         </label>
         <label className="grid gap-1 text-xs font-semibold">Buscar
@@ -90,6 +95,7 @@ export function PlanningLog({ initialSource = "", onClose }: { initialSource?: "
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs text-slate-500">{timeFormat.format(new Date(entry.at))}</span>
                       <strong>{entry.by || "—"}</strong>
+                      <span className={`rounded px-1.5 py-0.5 text-[11px] ${entry.login ? "bg-slate-100 font-mono text-slate-700" : "italic text-slate-400"}`}>{who(entry)}</span>
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${kindTone[entry.kind] || "bg-slate-100 text-slate-700"}`}>{entry.kind}</span>
                       <span className="text-slate-700">{entry.target}</span>
                       <span className="text-xs text-slate-400">versão {entry.revision} · {sourceLabels[entry.source]}</span>

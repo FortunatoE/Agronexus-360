@@ -10,6 +10,7 @@ import { currentUser, decodeSectionPayload, encodeSectionPayload, ensureSchema, 
 import { canSeePreview } from "../lib/feature-access.mjs";
 import { PlotBaseValidationError, normalizeBase } from "./_generated/plot-base.mjs";
 import { diffPlotBase } from "./_generated/planning-log.mjs";
+import { loginsByName } from "./_manejo.js";
 
 export const plotBaseId = "safra-2026-2027";
 const previewMessage = "A base de talhões e variedades está em teste e ainda não foi liberada para o seu usuário.";
@@ -40,6 +41,7 @@ export async function ensurePlotBaseSchema() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (base_id, revision)
     )`;
+    await db`ALTER TABLE agronexus_plot_base_versions ADD COLUMN IF NOT EXISTS updated_login TEXT NOT NULL DEFAULT ''`;
   })().catch((error) => {
     schemaReady = undefined;
     throw error;
@@ -57,7 +59,7 @@ export async function readPlotBase() {
 }
 
 // Grava a base; sem revisão de referência só cria (carga inicial), nunca sobrescreve.
-export async function savePlotBase(input, baseRevision, actor) {
+export async function savePlotBase(input, baseRevision, actor, login = "") {
   await ensurePlotBaseSchema();
   const base = normalizeBase(input);
   const payload = JSON.stringify(encodeSectionPayload(base));
@@ -74,8 +76,8 @@ export async function savePlotBase(input, baseRevision, actor) {
     if (!updated[0]) throw fail(409, "A base foi alterada por outra pessoa enquanto você editava. Recarregue para ver a versão atual.");
     revision = Number(updated[0].revision);
   }
-  await db`INSERT INTO agronexus_plot_base_versions (base_id, revision, payload, plot_count, area, updated_by)
-    VALUES (${plotBaseId}, ${revision}, ${payload}::jsonb, ${base.plots.length}, ${areaOf(base)}, ${actor})`;
+  await db`INSERT INTO agronexus_plot_base_versions (base_id, revision, payload, plot_count, area, updated_by, updated_login)
+    VALUES (${plotBaseId}, ${revision}, ${payload}::jsonb, ${base.plots.length}, ${areaOf(base)}, ${actor}, ${login})`;
   return { revision, plots: base.plots.length, area: areaOf(base) };
 }
 
@@ -96,9 +98,10 @@ async function version(revision) {
 // Log: cada versão da base comparada com a anterior.
 export async function changeLog(limit = 40) {
   await ensurePlotBaseSchema();
-  const rows = await sql()`SELECT revision, payload, updated_by, updated_at::text AS updated_at
+  const logins = await loginsByName();
+  const rows = await sql()`SELECT revision, payload, updated_by, updated_login, updated_at::text AS updated_at
     FROM agronexus_plot_base_versions WHERE base_id = ${plotBaseId} ORDER BY revision DESC LIMIT ${limit + 1}`;
-  const versions = rows.map((row) => ({ revision: Number(row.revision), base: decodeSectionPayload(row.payload), by: row.updated_by, at: row.updated_at }));
+  const versions = rows.map((row) => ({ revision: Number(row.revision), base: decodeSectionPayload(row.payload), by: row.updated_by, login: row.updated_login || logins.get(String(row.updated_by || "").trim().toLowerCase()) || "", at: row.updated_at }));
   return versions.slice(0, limit).map((version, index) => {
     const previous = versions[index + 1]?.revision === version.revision - 1 ? versions[index + 1].base : null;
     return {
@@ -106,6 +109,7 @@ export async function changeLog(limit = 40) {
       id: `base|${version.revision}`,
       at: version.at,
       by: version.by,
+      login: version.login,
       target: `Talhões e variedades · safra ${version.base.season}`,
       revision: version.revision,
       kind: version.revision === 1 ? "criado" : "alterado",
@@ -149,7 +153,7 @@ export async function plotBaseHandler(request, response, url) {
     const body = await jsonBody(request);
     if (body.action !== "save") return sendError(response, 400, "Ação inválida.");
     if (body.baseRevision === undefined || body.baseRevision === null) return sendError(response, 400, "Versão de referência ausente.");
-    return response.status(200).json(await savePlotBase(body.base, body.baseRevision, user.display_name || user.name || user.username));
+    return response.status(200).json(await savePlotBase(body.base, body.baseRevision, user.display_name || user.name || user.username, user.username));
   } catch (error) {
     if (error instanceof PlotBaseValidationError || error?.name === "PlotBaseValidationError") return sendError(response, 400, error.message);
     if (error?.status) return sendError(response, error.status, error.message);
