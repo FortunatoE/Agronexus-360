@@ -9,6 +9,7 @@
 import { currentUser, decodeSectionPayload, encodeSectionPayload, ensureSchema, sendError, sql } from "./_core.js";
 import { canSeePreview } from "../lib/feature-access.mjs";
 import { PlotBaseValidationError, normalizeBase } from "./_generated/plot-base.mjs";
+import { diffPlotBase } from "./_generated/planning-log.mjs";
 
 export const plotBaseId = "safra-2026-2027";
 const previewMessage = "A base de talhões e variedades está em teste e ainda não foi liberada para o seu usuário.";
@@ -92,6 +93,27 @@ async function version(revision) {
   return decodeSectionPayload(rows[0].payload);
 }
 
+// Log: cada versão da base comparada com a anterior.
+export async function changeLog(limit = 40) {
+  await ensurePlotBaseSchema();
+  const rows = await sql()`SELECT revision, payload, updated_by, updated_at::text AS updated_at
+    FROM agronexus_plot_base_versions WHERE base_id = ${plotBaseId} ORDER BY revision DESC LIMIT ${limit + 1}`;
+  const versions = rows.map((row) => ({ revision: Number(row.revision), base: decodeSectionPayload(row.payload), by: row.updated_by, at: row.updated_at }));
+  return versions.slice(0, limit).map((version, index) => {
+    const previous = versions[index + 1]?.revision === version.revision - 1 ? versions[index + 1].base : null;
+    return {
+      source: "talhoes",
+      id: `base|${version.revision}`,
+      at: version.at,
+      by: version.by,
+      target: `Talhões e variedades · safra ${version.base.season}`,
+      revision: version.revision,
+      kind: version.revision === 1 ? "criado" : "alterado",
+      changes: version.revision === 1 || previous ? diffPlotBase(previous, version.base) : ["Versão anterior fora do período consultado"],
+    };
+  });
+}
+
 async function jsonBody(request) {
   if (request.body && typeof request.body === "object" && !Buffer.isBuffer(request.body)) return request.body;
   const chunks = [];
@@ -114,6 +136,7 @@ export async function plotBaseHandler(request, response, url) {
     if (!user) return sendError(response, 401, "Sessão expirada. Entre novamente.");
     if (!canSeePreview("variedades", user)) return sendError(response, 403, previewMessage);
     if (request.method === "GET") {
+      if (url.searchParams.get("log")) return response.status(200).json({ entries: await changeLog() });
       if (url.searchParams.get("history")) return response.status(200).json({ versions: await versions() });
       if (url.searchParams.get("version")) return response.status(200).json({ base: await version(url.searchParams.get("version")) });
       return response.status(200).json({ base: await readPlotBase() });

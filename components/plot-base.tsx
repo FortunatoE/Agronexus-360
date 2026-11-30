@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PlanningLog } from "@/components/planning-log";
 import {
   commonValue,
   findVariety,
@@ -77,6 +78,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showLog, setShowLog] = useState(false);
   const [nucleus, setNucleus] = useState("");
   const [farm, setFarm] = useState("");
   const [system, setSystem] = useState("");
@@ -256,6 +258,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
           <div className="flex flex-wrap gap-2">
             {current ? <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBase(current)} type="button">Exportar Excel</button> : null}
             {base ? <button aria-expanded={Boolean(versions)} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void toggleVersions()} type="button">{versions ? "Ocultar versões" : "Versões"}</button> : null}
+            <button aria-expanded={showLog} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => setShowLog(!showLog)} type="button">Histórico de alterações</button>
             {isAdmin && base && !draft ? <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white" onClick={() => { setDraft(structuredClone(base)); setNotice(""); }} type="button">Editar</button> : null}
             {draft ? (
               <>
@@ -279,6 +282,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
           </ul>
         ) : null}
       </section>
+      {showLog ? <PlanningLog initialSource="talhoes" onClose={() => setShowLog(false)} /> : null}
 
       {base === null ? <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">A base de talhões ainda não foi carregada.</section> : null}
 

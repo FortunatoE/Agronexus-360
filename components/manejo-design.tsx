@@ -7,6 +7,7 @@ import { coverageModes, coverageOptions, describeCoverage, normalizeCoverage, re
 import type { PlotBase } from "@/lib/plot-base";
 import { positioningSheet, type Positioning } from "@/lib/herbicide-positioning";
 import { HerbicidePositioning } from "@/components/herbicide-positioning";
+import { PlanningLog } from "@/components/planning-log";
 
 type DraftProduct = Omit<ManejoProduct, "doses"> & { doses: Record<string, number | string> };
 type Draft = Omit<StoredDesign, "products"> & { products: DraftProduct[] };
@@ -94,6 +95,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showLog, setShowLog] = useState(false);
   const [plotBase, setPlotBase] = useState<PlotBase | null>(null);
 
   const reload = useCallback(async () => {
@@ -218,6 +220,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 Exportar tudo
               </button>
             ) : null}
+            <button aria-expanded={showLog} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => setShowLog(!showLog)} type="button">Histórico de alterações</button>
             {isAdmin ? (
               <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy || Boolean(draft)} onClick={startNew} type="button">
                 Novo manejo
@@ -228,6 +231,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
         {error ? <p className="mt-3 rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{error}</p> : null}
         {notice && !error ? <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" role="status">{notice}</p> : null}
       </section>
+      {showLog ? <PlanningLog initialSource="manejo" onClose={() => setShowLog(false)} /> : null}
 
       {designs === null && !error ? <p className="text-sm text-slate-500">Carregando…</p> : null}
       {designs && !designs.length && !draft ? (
@@ -373,7 +377,15 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
   onEdit: (version?: ManejoDesign) => void;
 }) {
   const [showPlots, setShowPlots] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [versions, setVersions] = useState<Version[] | null>(null);
+  // Tela cheia: Esc fecha.
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setExpanded(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
   const [versionError, setVersionError] = useState("");
   // Com filtro de tecnologia/variedade, área, volume, núcleos e talhões mostram só a seleção.
   const scopedPlots = focus ? design.plots.filter((plot) => (!focus.tech || plot.tech === focus.tech) && (!focus.variety || plot.variety === focus.variety)) : design.plots;
@@ -398,7 +410,7 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
   }
 
   return (
-    <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-label={`Manejo ${design.name}`}>
+    <article className={expanded ? "fixed inset-0 z-50 overflow-auto bg-white p-5" : "min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"} aria-label={`Manejo ${design.name}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{design.culture} · {design.family} · {formatLabels[design.format]}</p>
@@ -429,6 +441,7 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
             <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" disabled={busy} onClick={onDuplicate} type="button">Duplicar</button>
           </>
         ) : null}
+        <button aria-pressed={expanded} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => setExpanded(!expanded)} type="button">{expanded ? "Sair da tela cheia (Esc)" : "Expandir"}</button>
         <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => void exportBook([design], `manejo-${slug(design.culture)}-${slug(design.name)}.xlsx`)} type="button">Exportar este manejo</button>
         <button aria-expanded={Boolean(versions)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => void toggleVersions()} type="button">{versions ? "Ocultar versões" : "Versões"}</button>
         {isAdmin ? <button className="rounded-lg border border-rose-300 px-3 py-1.5 text-sm font-semibold text-rose-800" disabled={busy} onClick={onDelete} type="button">Excluir</button> : null}
@@ -457,6 +470,9 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
             <thead className="bg-slate-50 text-xs text-slate-600">
               <tr>
                 <th className="sticky left-0 z-10 min-w-[180px] bg-slate-50 px-3 py-2 text-left font-semibold uppercase">Produto</th>
+                <th className="bg-slate-100 px-3 py-2 text-right font-semibold uppercase">Total/ha</th>
+                <th className="bg-slate-100 px-3 py-2 text-right font-semibold uppercase">Nº</th>
+                {area ? <th className="bg-slate-100 px-3 py-2 text-right font-semibold uppercase">Volume</th> : null}
                 {applications.map((application) => (
                   <th className="min-w-[84px] px-2 py-2 text-center align-bottom font-semibold" key={application.key} scope="col">
                     {application.label}
@@ -464,9 +480,6 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
                     {units.length > 1 ? <span className="block font-normal text-slate-400">{application.unit}</span> : null}
                   </th>
                 ))}
-                <th className="px-3 py-2 text-right font-semibold uppercase">Total/ha</th>
-                <th className="px-3 py-2 text-right font-semibold uppercase">Nº</th>
-                {area ? <th className="px-3 py-2 text-right font-semibold uppercase">Volume</th> : null}
               </tr>
             </thead>
             {byGroup.map((name) => (
@@ -480,13 +493,13 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
                   return (
                     <tr key={`${product.group}-${product.product}`}>
                       <th className="sticky left-0 z-10 bg-white px-3 py-2 text-left font-medium" scope="row">{product.product}</th>
+                      <td className="bg-slate-50 px-3 py-2 text-right font-semibold tabular-nums">{perHectare ? dose.format(perHectare) : "—"}</td>
+                      <td className="bg-slate-50 px-3 py-2 text-right tabular-nums">{product.applications}</td>
+                      {area ? <td className="bg-slate-50 px-3 py-2 text-right font-semibold tabular-nums">{volume !== null ? whole.format(volume) : "—"}</td> : null}
                       {applications.map((application) => {
                         const value = product.doses[application.key];
                         return <td className={`px-2 py-2 text-center tabular-nums ${value ? "bg-emerald-50 font-semibold text-emerald-950" : "text-slate-300"}`} key={application.key}>{value ? dose.format(value) : "·"}</td>;
                       })}
-                      <td className="px-3 py-2 text-right tabular-nums">{perHectare ? dose.format(perHectare) : "—"}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{product.applications}</td>
-                      {area ? <td className="px-3 py-2 text-right tabular-nums">{volume !== null ? whole.format(volume) : "—"}</td> : null}
                     </tr>
                   );
                 })}
@@ -625,6 +638,7 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
               <tr>
                 <th className="sticky left-0 z-10 bg-slate-50 px-2 py-2 text-left font-semibold">Grupo</th>
                 <th className="px-2 py-2 text-left font-semibold">Produto</th>
+                <th className="bg-slate-100 px-2 py-2 text-right font-semibold">Total/ha</th>
                 {draft.applications.map((application) => (
                   <th className="min-w-[120px] px-1 py-2 align-top font-normal" key={application.key}>
                     <div className="grid gap-1">
@@ -644,7 +658,6 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
                     </div>
                   </th>
                 ))}
-                <th className="px-2 py-2 text-right font-semibold">Total/ha</th>
                 <th />
               </tr>
             </thead>
@@ -653,6 +666,7 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
                 <tr key={index}>
                   <td className="sticky left-0 z-10 bg-white px-1 py-1"><input aria-label="Grupo" className={`${input} w-32`} list="manejo-groups" onChange={(event) => setProduct(index, { group: event.target.value })} value={product.group} /></td>
                   <td className="px-1 py-1"><input aria-label="Produto" className={`${input} w-48`} list="manejo-products" onChange={(event) => setProduct(index, { product: event.target.value })} value={product.product} /></td>
+                  <td className="bg-slate-50 px-2 py-1 text-right font-semibold tabular-nums">{dose.format(hectareDose(preview.products[index], preview.applications)) || "—"}</td>
                   {draft.applications.map((application) => (
                     <td className="px-1 py-1" key={application.key}>
                       <input
@@ -664,7 +678,6 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
                       />
                     </td>
                   ))}
-                  <td className="px-2 py-1 text-right tabular-nums">{dose.format(hectareDose(preview.products[index], preview.applications)) || "—"}</td>
                   <td className="px-1"><button aria-label={`Remover ${product.product || "produto"}`} className="px-2 text-slate-400 hover:text-rose-700" onClick={() => set({ products: draft.products.filter((_, i) => i !== index) })} type="button">×</button></td>
                 </tr>
               ))}

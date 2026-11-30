@@ -129,5 +129,5 @@ test("manejo salvo pela tela é validado e tem os totais recalculados", async ()
   assert.throws(() => normalizeDesign({ culture: "Soja", name: "" }), /nome/);
   assert.throws(() => normalizeDesign({ culture: "Soja", name: "X", products: [{ group: "A", product: "p" }, { group: "a", product: "P" }] }), /duas vezes/);
   const grid = designGrid({ ...design, id: "x" });
-  assert.deepEqual(grid[4], ["Inseticida", "PRODUTO X", 0.5, 1, 1.5, 2, 150]);
+  assert.deepEqual(grid[4], ["Inseticida", "PRODUTO X", 1.5, 2, 150, 0.5, 1], "totais logo depois do produto");
 });

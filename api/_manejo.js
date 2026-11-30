@@ -11,6 +11,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { currentUser, ensureSchema, sendError, sql } from "./_core.js";
 import { canSeePreview } from "../lib/feature-access.mjs";
 import { ManejoValidationError, normalizeDesign } from "./_generated/manejo-model.mjs";
+import { diffDesign } from "./_generated/planning-log.mjs";
 
 const previewMessage = "O planejamento de manejo está em teste e ainda não foi liberado para o seu usuário.";
 const maxBody = 2_000_000;
@@ -126,6 +127,32 @@ export async function seedDesigns(entries, actor) {
   return inserted;
 }
 
+// Log: cada versão comparada com a anterior do mesmo manejo (o que mudou, quem, quando).
+export async function changeLog(limit = 200) {
+  await ensureManejoSchema();
+  const db = sql();
+  const recent = await db`SELECT design_id, revision, payload, deleted, updated_by, updated_at::text AS updated_at
+    FROM agronexus_manejo_versions ORDER BY updated_at DESC, revision DESC LIMIT ${limit}`;
+  const ids = [...new Set(recent.map((row) => row.design_id))];
+  const all = ids.length ? await db`SELECT design_id, revision, payload FROM agronexus_manejo_versions WHERE design_id = ANY(${ids})` : [];
+  const byKey = new Map(all.map((row) => [`${row.design_id}|${Number(row.revision)}`, row.payload]));
+  return recent.map((row) => {
+    const revision = Number(row.revision);
+    const previous = byKey.get(`${row.design_id}|${revision - 1}`) || null;
+    const design = row.payload;
+    return {
+      source: "manejo",
+      id: `${row.design_id}|${revision}`,
+      at: row.updated_at,
+      by: row.updated_by,
+      target: `${design.culture} · ${design.family} · ${design.name}`,
+      revision,
+      kind: row.deleted ? "excluído" : previous ? "alterado" : "criado",
+      changes: diffDesign(previous, design, row.deleted),
+    };
+  });
+}
+
 async function jsonBody(request) {
   if (request.body && typeof request.body === "object" && !Buffer.isBuffer(request.body)) return request.body;
   const chunks = [];
@@ -148,6 +175,7 @@ export async function manejoHandler(request, response, url) {
     if (!user) return sendError(response, 401, "Sessão expirada. Entre novamente.");
     if (!canSeePreview("manejo", user)) return sendError(response, 403, previewMessage);
     if (request.method === "GET") {
+      if (url.searchParams.get("log")) return response.status(200).json({ entries: await changeLog() });
       const id = url.searchParams.get("history");
       if (id) return response.status(200).json({ versions: await history(id) });
       return response.status(200).json({ designs: await listDesigns() });

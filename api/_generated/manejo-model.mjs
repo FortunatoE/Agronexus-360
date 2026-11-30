@@ -122,26 +122,25 @@ function designGrid(design) {
 	const header = [
 		"Grupo",
 		"Produto",
+		"Total/ha",
+		"Nº aplicações",
+		...area ? ["Volume"] : [],
 		...design.applications.map((application) => [
 			application.label,
 			application.timing,
 			application.unit !== "dose/ha" ? application.unit : ""
-		].filter(Boolean).join(" · ")),
-		"Total/ha",
-		"Nº aplicações"
+		].filter(Boolean).join(" · "))
 	];
-	if (area) header.push("Volume");
 	const rows = design.products.map((product) => {
 		const perHectare = round(design.applications.filter((application) => application.unit === "dose/ha").reduce((sum, application) => sum + (product.doses[application.key] || 0), 0));
-		const row = [
+		return [
 			product.group,
 			product.product,
-			...design.applications.map((application) => product.doses[application.key] ?? null),
 			perHectare || null,
-			product.applications
+			product.applications,
+			...area ? [perHectare ? round(perHectare * area) : null] : [],
+			...design.applications.map((application) => product.doses[application.key] ?? null)
 		];
-		if (area) row.push(perHectare ? round(perHectare * area) : null);
-		return row;
 	});
 	return [
 		[`${design.culture} · ${design.family} · ${design.name}`],
