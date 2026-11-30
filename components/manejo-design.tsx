@@ -87,7 +87,8 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const [notice, setNotice] = useState("");
   const [culture, setCulture] = useState("");
   const [group, setGroup] = useState("Todos");
-  const [selectedId, setSelectedId] = useState("");
+  // Manejos abertos: clique abre um; Ctrl+clique (⌘ no Mac) soma ou tira da seleção.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [plotBase, setPlotBase] = useState<PlotBase | null>(null);
@@ -113,7 +114,14 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     };
   }, []);
 
-  const resolved = useMemo(() => new Map((designs || []).map((design) => [design.id, resolveCoverage(design, plotBase)])), [designs, plotBase]);
+  // Talhões listados por manejos irmãos (mesma cultura e família): uma divisão não é herdada se outro manejo a lista.
+  const resolved = useMemo(() => {
+    const listed = (design: StoredDesign) => (normalizeCoverage(design.coverage).mode === "lista" ? design.plots.map((plot) => plot.plot.trim().toUpperCase()) : []);
+    return new Map((designs || []).map((design) => {
+      const claimed = new Set((designs || []).filter((other) => other.id !== design.id && other.culture === design.culture && other.family === design.family).flatMap(listed));
+      return [design.id, resolveCoverage(design, plotBase, claimed)];
+    }));
+  }, [designs, plotBase]);
   const rawOf = (design: StoredDesign) => designs?.find((item) => item.id === design.id) || design;
   const sorted = useMemo(
     () => [...(designs || [])].map((design) => ({ ...design, plots: resolved.get(design.id)?.plots ?? design.plots })).sort((a, b) => orderOf(familyOrder, a.family) - orderOf(familyOrder, b.family) || a.family.localeCompare(b.family) || (a.sheet || "").localeCompare(b.sheet || "") || a.name.localeCompare(b.name, "pt-BR", { numeric: true })),
@@ -126,7 +134,8 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const groups = [...new Set(inCulture.map((design) => design.family))].sort((a, b) => orderOf(familyOrder, a) - orderOf(familyOrder, b) || a.localeCompare(b));
   const activeGroup = group === "Todos" || groups.includes(group) ? group : "Todos";
   const visible = inCulture.filter((design) => activeGroup === "Todos" || design.family === activeGroup);
-  const selected = visible.find((design) => design.id === selectedId) || visible[0];
+  const chosen = selectedIds.map((id) => visible.find((design) => design.id === id)).filter((design): design is StoredDesign => Boolean(design));
+  const selectedList = chosen.length ? chosen : visible.slice(0, 1);
   const families = [...new Set([...familyOrder, ...sorted.map((design) => design.family)])];
   const productNames = [...new Set(sorted.flatMap((design) => design.products.map((product) => product.product)))].sort();
   const allGroups = [...new Set([...groupOrder, ...sorted.flatMap((design) => design.products.map((product) => product.group))])];
@@ -138,7 +147,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
       const result = await api<{ id: string; revision: number }>("", { action: "save", design: next, baseRevision: next.revision || undefined });
       await reload();
       setCulture(next.culture);
-      setSelectedId(result.id);
+      setSelectedIds([result.id]);
       setDraft(null);
       setNotice(`“${next.name}” salvo (versão ${result.revision}).`);
     } catch (reason) {
@@ -171,7 +180,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     try {
       await api("", { action: "delete", id: design.id, baseRevision: design.revision });
       await reload();
-      setSelectedId("");
+      setSelectedIds([]);
       setNotice(`“${design.name}” excluído.`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao excluir.");
@@ -237,7 +246,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 aria-selected={item === activeCulture}
                 className={`rounded-xl px-4 py-2 text-sm font-bold ${item === activeCulture ? "bg-emerald-800 text-white" : "border border-slate-300 bg-white text-slate-700"}`}
                 key={item}
-                onClick={() => { setCulture(item); setGroup("Todos"); setSelectedId(""); }}
+                onClick={() => { setCulture(item); setGroup("Todos"); setSelectedIds([]); }}
                 role="tab"
                 type="button"
               >
@@ -251,7 +260,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 aria-pressed={item === activeGroup}
                 className={`rounded-full px-3 py-1 text-xs font-bold ${item === activeGroup ? "bg-emerald-100 text-emerald-900 ring-1 ring-emerald-700" : "border border-slate-300 bg-white text-slate-600"}`}
                 key={item}
-                onClick={() => { setGroup(item); setSelectedId(""); }}
+                onClick={() => { setGroup(item); setSelectedIds([]); }}
                 type="button"
               >
                 {item === "Todos" ? "Todos" : familyLabel(item)}
@@ -267,13 +276,20 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                   <ul className="grid gap-1.5">
                     {visible.filter((design) => design.family === family).map((design) => {
                       const area = designArea(design);
-                      const active = selected?.id === design.id;
+                      const active = selectedList.some((item) => item.id === design.id);
                       return (
                         <li key={design.id}>
                           <button
                             aria-current={active ? "true" : undefined}
                             className={`w-full rounded-xl border p-3 text-left text-sm ${active ? "border-emerald-700 bg-emerald-50" : "border-slate-200 bg-white hover:border-slate-300"}`}
-                            onClick={() => setSelectedId(design.id)}
+                            onClick={(event) => {
+                              if (event.ctrlKey || event.metaKey) {
+                                const current = selectedList.map((item) => item.id);
+                                const next = current.includes(design.id) ? current.filter((id) => id !== design.id) : [...current, design.id];
+                                setSelectedIds(next.length ? next : [design.id]);
+                              } else setSelectedIds([design.id]);
+                            }}
+                            title="Ctrl+clique para ver mais de um manejo"
                             type="button"
                           >
                             <span className="font-semibold">{design.name}</span>
@@ -291,20 +307,24 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
               ))}
               {!visible.length ? <p className="text-sm text-slate-500">Nenhum manejo de {familyLabel(activeGroup).toLowerCase()} nesta cultura.</p> : null}
             </nav>
-            {selected?.format === "posicionamento" ? (
-              <HerbicidePositioning base={plotBase} busy={busy} design={rawOf(selected)} isAdmin={isAdmin} key={selected.id} onSave={(positioning) => savePositioning(selected, positioning)} />
-            ) : selected ? (
-              <DesignDetail
-                busy={busy}
-                coverage={resolved.get(selected.id)}
-                design={selected}
-                group="Todos"
-                isAdmin={isAdmin}
-                onDelete={() => void remove(selected)}
-                onDuplicate={() => setDraft({ ...toDraft(rawOf(selected)), id: "", revision: 0, name: `${selected.name} (cópia)`, source: "" })}
-                onEdit={(version) => setDraft(version ? toDraft(version, rawOf(selected)) : toDraft(rawOf(selected)))}
-              />
-            ) : null}
+            <div className="grid min-w-0 content-start gap-4">
+              {selectedList.length > 1 ? <p className="text-xs text-slate-500">{selectedList.length} manejos abertos, um abaixo do outro. Ctrl+clique na lista para incluir ou tirar; clique simples volta a um só.</p> : null}
+              {selectedList.map((item) => item.format === "posicionamento" ? (
+                <HerbicidePositioning base={plotBase} busy={busy} design={rawOf(item)} isAdmin={isAdmin} key={item.id} onSave={(positioning) => savePositioning(item, positioning)} />
+              ) : (
+                <DesignDetail
+                  busy={busy}
+                  coverage={resolved.get(item.id)}
+                  design={item}
+                  group="Todos"
+                  isAdmin={isAdmin}
+                  key={item.id}
+                  onDelete={() => void remove(item)}
+                  onDuplicate={() => setDraft({ ...toDraft(rawOf(item)), id: "", revision: 0, name: `${item.name} (cópia)`, source: "" })}
+                  onEdit={(version) => setDraft(version ? toDraft(version, rawOf(item)) : toDraft(rawOf(item)))}
+                />
+              ))}
+            </div>
           </div>
         </>
       ) : null}

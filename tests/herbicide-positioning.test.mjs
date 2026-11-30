@@ -58,3 +58,9 @@ test("planilha talh찾o a talh찾o: DAE, etapa e produto nas colunas; doses nas c�
   assert.deepEqual(t01.slice(9), [2, 0.5, 1, ""]);
   assert.deepEqual(t03.slice(9), ["", "", "", 1], "sem toco; p처s ajustado para o padr찾o");
 });
+
+test("talh찾o dividido depois entra no posicionamento pela regra, com o pr처prio contexto", async () => {
+  const divided = normalizeBase({ plots: [...base.plots, { ...base.plots[2], id: "x", plot: "T-03B", area: 5 }] });
+  const row = planPositioning(positioning, divided).find((item) => item.plot.plot === "T-03B");
+  assert.deepEqual(row.choices.pos, { optionId: "i2x", automaticId: "i2x", manual: false }, "n찾o herda o ajuste do T-03");
+});

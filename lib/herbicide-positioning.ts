@@ -57,6 +57,7 @@ export type StageChoice = { optionId: string | null; automaticId: string | null;
 
 export function chooseStage(stage: PositionStage, plot: BasePlot, overrides: Positioning["overrides"]): StageChoice {
   const automatic = stage.options.find((option) => matchesCondition(option.when, plotContext(plot)))?.id ?? null;
+  // Ajuste manual vale só para o talhão ajustado; talhão novo ou dividido depois segue a regra pelo próprio contexto da base.
   const manual = overrides[plotKey(plot)]?.[stage.key];
   if (manual === noOption) return { optionId: null, automaticId: automatic, manual: true };
   if (manual && stage.options.some((option) => option.id === manual)) return { optionId: manual, automaticId: automatic, manual: manual !== automatic };

@@ -1,4 +1,5 @@
 // Arquivo gerado por `npm run build:server`. Não edite à mão.
+import { divisionRoot } from "./plot-base.mjs";
 //#region lib/manejo-coverage.ts
 var coverageModes = [
 	{
@@ -70,7 +71,7 @@ var toManejoPlot = (plot, crop) => ({
 	variety: cropVariety(plot, crop),
 	tech: cropTech(plot, crop)
 });
-function resolveCoverage(design, base) {
+function resolveCoverage(design, base, claimed = /* @__PURE__ */ new Set()) {
 	const coverage = normalizeCoverage(design.coverage);
 	if (!base) return {
 		plots: design.plots,
@@ -79,15 +80,23 @@ function resolveCoverage(design, base) {
 		unusedValues: []
 	};
 	if (coverage.mode === "lista") {
-		const byCode = new Map(base.plots.map((plot) => [plain(plot.plot), plot]));
 		const plots = [];
 		const missing = [];
+		const taken = /* @__PURE__ */ new Set();
+		const claimedKeys = new Set([...claimed].map(plain));
 		for (const item of design.plots) {
-			const found = byCode.get(plain(item.plot));
-			if (found) plots.push(toManejoPlot(found, coverage.crop));
-			else {
+			const code = plain(item.plot);
+			const isRoot = plain(divisionRoot(item.plot)) === code;
+			const found = base.plots.filter((plot) => plain(plot.plot) === code || isRoot && plain(divisionRoot(plot.plot)) === code && !claimedKeys.has(plain(plot.plot)));
+			if (!found.length) {
 				missing.push(item.plot);
 				plots.push(item);
+				continue;
+			}
+			for (const plot of found) {
+				if (taken.has(plain(plot.plot))) continue;
+				taken.add(plain(plot.plot));
+				plots.push(toManejoPlot(plot, coverage.crop));
 			}
 		}
 		return {

@@ -65,3 +65,12 @@ test("divisões de talhão: B é a 2ª e C a 3ª divisão do talhão original", 
   assert.equal(commonValue(groups[0].plots, "soy"), undefined, "soja diferente entre as divisões");
   assert.ok(!plotColumns.some((c) => c.key === "nucleusBJ"), "coluna Núcleo BJ retirada");
 });
+
+test("lista de talhões segue as divisões da base", async () => {
+  const { resolveCoverage } = await import("../api/_generated/manejo-coverage.mjs");
+  const base = normalizeBase({ plots: [plot({ plot: "AV-18", area: 86 }), plot({ plot: "AV-18B", area: 168 }), plot({ plot: "AV-19", area: 10 })] });
+  const codes = (plots, claimed) => resolveCoverage({ plots, coverage: { mode: "lista" } }, base, claimed).plots.map((p) => `${p.plot}:${p.area}`);
+  assert.deepEqual(codes([{ plot: "AV-18" }]), ["AV-18:86", "AV-18B:168"], "talhão dividido depois: a divisão entra");
+  assert.deepEqual(codes([{ plot: "AV-18" }], new Set(["AV-18B"])), ["AV-18:86"], "divisão listada em outro manejo fica lá");
+  assert.deepEqual(codes([{ plot: "AV-18B" }]), ["AV-18B:168"], "divisão listada sozinha não puxa o original");
+});
