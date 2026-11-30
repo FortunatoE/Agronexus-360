@@ -87,6 +87,9 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const [notice, setNotice] = useState("");
   const [culture, setCulture] = useState("");
   const [group, setGroup] = useState("Todos");
+  // Foco em uma tecnologia e/ou variedade: só os manejos que cobrem talhões com ela (pela base de talhões).
+  const [techFocus, setTechFocus] = useState("");
+  const [varietyFocus, setVarietyFocus] = useState("");
   // Manejos abertos: clique abre um; Ctrl+clique (⌘ no Mac) soma ou tira da seleção.
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -133,7 +136,13 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   // Filtro por manejo (família), como os coordenadores planejam: herbicida, fungicida… separados.
   const groups = [...new Set(inCulture.map((design) => design.family))].sort((a, b) => orderOf(familyOrder, a) - orderOf(familyOrder, b) || a.localeCompare(b));
   const activeGroup = group === "Todos" || groups.includes(group) ? group : "Todos";
-  const visible = inCulture.filter((design) => activeGroup === "Todos" || design.family === activeGroup);
+  const inFamily = inCulture.filter((design) => activeGroup === "Todos" || design.family === activeGroup);
+  const focusPlots = (design: StoredDesign) => design.plots.filter((plot) => (!techFocus || plot.tech === techFocus) && (!varietyFocus || plot.variety === varietyFocus));
+  const visible = techFocus || varietyFocus ? inFamily.filter((design) => focusPlots(design).length) : inFamily;
+  const sortedOptions = (values: string[]) => [...new Set(values.filter((value) => value && value !== "0"))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const techOptions = sortedOptions(inFamily.flatMap((design) => design.plots.filter((plot) => !varietyFocus || plot.variety === varietyFocus).map((plot) => plot.tech)));
+  const varietyOptions = sortedOptions(inFamily.flatMap((design) => design.plots.filter((plot) => !techFocus || plot.tech === techFocus).map((plot) => plot.variety)));
+  const focus = techFocus || varietyFocus ? { tech: techFocus, variety: varietyFocus } : null;
   const chosen = selectedIds.map((id) => visible.find((design) => design.id === id)).filter((design): design is StoredDesign => Boolean(design));
   const selectedList = chosen.length ? chosen : visible.slice(0, 1);
   const families = [...new Set([...familyOrder, ...sorted.map((design) => design.family)])];
@@ -246,7 +255,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 aria-selected={item === activeCulture}
                 className={`rounded-xl px-4 py-2 text-sm font-bold ${item === activeCulture ? "bg-emerald-800 text-white" : "border border-slate-300 bg-white text-slate-700"}`}
                 key={item}
-                onClick={() => { setCulture(item); setGroup("Todos"); setSelectedIds([]); }}
+                onClick={() => { setCulture(item); setGroup("Todos"); setSelectedIds([]); setTechFocus(""); setVarietyFocus(""); }}
                 role="tab"
                 type="button"
               >
@@ -266,6 +275,24 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 {item === "Todos" ? "Todos" : familyLabel(item)}
               </button>
             ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-2" aria-label="Filtro por tecnologia e variedade">
+            <label className="grid gap-1 text-xs font-semibold">
+              Tecnologia
+              <select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => { setTechFocus(event.target.value); setSelectedIds([]); }} value={techFocus}>
+                <option value="">Todas</option>
+                {techOptions.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs font-semibold">
+              Variedade
+              <select className="max-w-[260px] rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => { setVarietyFocus(event.target.value); setSelectedIds([]); }} value={varietyFocus}>
+                <option value="">Todas</option>
+                {varietyOptions.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </label>
+            {focus ? <button className="mb-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold" onClick={() => { setTechFocus(""); setVarietyFocus(""); }} type="button">Limpar</button> : null}
+            <span className="pb-1.5 text-xs text-slate-500">{focus ? `${visible.length} manejo(s) com talhões de ${[techFocus, varietyFocus].filter(Boolean).join(" · ")}.` : "Filtre pelos talhões da base (tecnologia e variedade da cultura de cada manejo)."}</span>
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
@@ -296,6 +323,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                             <span className="block text-xs text-slate-500">
                               {design.format === "posicionamento" ? `${design.applications.length} etapas · posicionamento por talhão` : `${design.applications.length} aplicação(ões) · ${design.products.length} produto(s)`}
                               {design.plots.length ? ` · ${design.plots.length} talhões · ${whole.format(area)} ha` : ""}
+                              {focus ? <span className="block font-semibold text-emerald-800">Na seleção: {focusPlots(design).length} talhões · {whole.format(focusPlots(design).reduce((sum, plot) => sum + plot.area, 0))} ha</span> : null}
                               {design.format === "variedade" ? ` · ${design.varieties.length} variedade(s)` : ""}
                             </span>
                           </button>
@@ -310,11 +338,12 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
             <div className="grid min-w-0 content-start gap-4">
               {selectedList.length > 1 ? <p className="text-xs text-slate-500">{selectedList.length} manejos abertos, um abaixo do outro. Ctrl+clique na lista para incluir ou tirar; clique simples volta a um só.</p> : null}
               {selectedList.map((item) => item.format === "posicionamento" ? (
-                <HerbicidePositioning base={plotBase} busy={busy} design={rawOf(item)} isAdmin={isAdmin} key={item.id} onSave={(positioning) => savePositioning(item, positioning)} />
+                <HerbicidePositioning base={plotBase} busy={busy} design={rawOf(item)} focus={focus} isAdmin={isAdmin} key={`${item.id}|${techFocus}|${varietyFocus}`} onSave={(positioning) => savePositioning(item, positioning)} />
               ) : (
                 <DesignDetail
                   busy={busy}
                   coverage={resolved.get(item.id)}
+                  focus={focus}
                   design={item}
                   group="Todos"
                   isAdmin={isAdmin}
@@ -332,9 +361,10 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-function DesignDetail({ busy, coverage, design, group, isAdmin, onDelete, onDuplicate, onEdit }: {
+function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete, onDuplicate, onEdit }: {
   busy: boolean;
   coverage?: ResolvedCoverage;
+  focus?: { tech: string; variety: string } | null;
   design: StoredDesign;
   group: string;
   isAdmin: boolean;
@@ -345,11 +375,13 @@ function DesignDetail({ busy, coverage, design, group, isAdmin, onDelete, onDupl
   const [showPlots, setShowPlots] = useState(false);
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [versionError, setVersionError] = useState("");
-  const area = designArea(design);
+  // Com filtro de tecnologia/variedade, área, volume, núcleos e talhões mostram só a seleção.
+  const scopedPlots = focus ? design.plots.filter((plot) => (!focus.tech || plot.tech === focus.tech) && (!focus.variety || plot.variety === focus.variety)) : design.plots;
+  const area = designArea({ plots: scopedPlots });
   const products = design.products.filter((product) => group === "Todos" || product.group === group);
   const applications = design.applications.filter((application) => products.some((product) => (product.doses[application.key] || 0) > 0));
   const byGroup = [...new Set(products.map((product) => product.group))].sort((a, b) => orderOf(groupOrder, a) - orderOf(groupOrder, b));
-  const nuclei = [...design.plots.reduce((map, plot) => {
+  const nuclei = [...scopedPlots.reduce((map, plot) => {
     const current = map.get(plot.nucleus) || { plots: 0, area: 0 };
     map.set(plot.nucleus, { plots: current.plots + 1, area: current.area + plot.area });
     return map;
@@ -380,12 +412,13 @@ function DesignDetail({ busy, coverage, design, group, isAdmin, onDelete, onDupl
             Abrangência: {describeCoverage(design.coverage)}
             {coverage?.fromBase ? <span className="font-normal text-slate-500"> · talhões e áreas da base de talhões</span> : <span className="font-normal text-amber-800"> · base de talhões indisponível: usando os talhões gravados</span>}
           </p>
+          {focus ? <p className="mt-1 inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900">Mostrando só {[focus.tech, focus.variety].filter(Boolean).join(" · ")}: {scopedPlots.length} de {design.plots.length} talhões</p> : null}
           {coverage?.missing.length ? <p className="text-xs text-amber-800">Talhões que não estão na base: {coverage.missing.join(", ")}.</p> : null}
           {coverage?.unusedValues.length ? <p className="text-xs text-slate-500">Sem talhão na base hoje: {coverage.unusedValues.join(", ")}.</p> : null}
         </div>
         <dl className="grid grid-cols-3 gap-3 text-sm">
           <div><dt className="text-xs text-slate-500">Aplicações</dt><dd className="font-semibold tabular-nums">{applications.length}</dd></div>
-          <div><dt className="text-xs text-slate-500">Talhões</dt><dd className="font-semibold tabular-nums">{design.plots.length || "—"}</dd></div>
+          <div><dt className="text-xs text-slate-500">Talhões{focus ? " (seleção)" : ""}</dt><dd className="font-semibold tabular-nums">{scopedPlots.length || "—"}</dd></div>
           <div><dt className="text-xs text-slate-500">Área</dt><dd className="font-semibold tabular-nums">{area ? `${whole.format(area)} ha` : "—"}</dd></div>
         </dl>
       </div>
@@ -476,12 +509,12 @@ function DesignDetail({ busy, coverage, design, group, isAdmin, onDelete, onDupl
         </section>
       ) : null}
 
-      {design.plots.length ? (
+      {scopedPlots.length ? (
         <section className="mt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-sm font-semibold">Abrangência por núcleo</h4>
             <button aria-expanded={showPlots} className="text-sm font-semibold text-emerald-800" onClick={() => setShowPlots(!showPlots)} type="button">
-              {showPlots ? "Ocultar talhões" : `Ver ${design.plots.length} talhões`}
+              {showPlots ? "Ocultar talhões" : `Ver ${scopedPlots.length} talhões`}
             </button>
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -498,7 +531,7 @@ function DesignDetail({ busy, coverage, design, group, isAdmin, onDelete, onDupl
                   <tr>{["Núcleo", "Fazenda", "Talhão", "Área (ha)", "Variedade", "Tecnologia"].map((head) => <th className="px-3 py-2 font-semibold" key={head}>{head}</th>)}</tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {design.plots.map((plot, index) => (
+                  {scopedPlots.map((plot, index) => (
                     <tr key={`${plot.nucleus}-${plot.plot}-${index}`}>
                       <td className="px-3 py-1.5">{plot.nucleus}</td>
                       <td className="px-3 py-1.5">{plot.farm}</td>

@@ -52,16 +52,18 @@ const pinned: Record<string, { left: number; width: number }> = { plot: { left: 
 const pinStyle = (key: string): CSSProperties | undefined => (pinned[key] ? { position: "sticky", left: pinned[key].left, width: pinned[key].width, minWidth: pinned[key].width, maxWidth: pinned[key].width } : undefined);
 const filterable = contextColumns.filter((column) => !["plot", "area"].includes(column.key));
 
-export function HerbicidePositioning({ base, busy, design, isAdmin, onSave }: {
+export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSave }: {
   base: PlotBase | null;
   busy: boolean;
   design: StoredDesign;
   isAdmin: boolean;
+  // Filtro de tecnologia/variedade vindo da lista de manejos: já filtra a grade.
+  focus?: { tech: string; variety: string } | null;
   onSave: (positioning: Positioning) => Promise<boolean>;
 }) {
   const [tab, setTab] = useState<Tab>("talhoes");
   const [draft, setDraft] = useState<Positioning | null>(null);
-  const [filters, setFilters] = useState<Filters>({});
+  const [filters, setFilters] = useState<Filters>(() => ({ ...(focus?.tech ? { soyTech: focus.tech } : {}), ...(focus?.variety ? { soy: focus.variety } : {}) }));
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [newProduct, setNewProduct] = useState<Record<string, string>>({});
