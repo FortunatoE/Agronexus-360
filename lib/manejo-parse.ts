@@ -412,7 +412,8 @@ export function parseManejoWorkbook(xlsx: XLSX, data: ArrayBuffer | Uint8Array, 
     }
     if (headerRowWhere(grid, (h) => h.includes("PRODUTO") && h.some((x) => /100 ?KG/.test(x))) >= 0) {
       const parsed = parseTreatment(grid);
-      if (parsed.products.length) designs.push({ ...base(sheetName, /REGENERATIV/.test(meta.key) ? "TS e biológicos (regenerativo)" : "TS e biológicos", "tratamento"), ...parsed, plots: [], varieties: [] });
+      // TS e biológicos ficam com a família "TS e sulco", não com o manejo geral.
+      if (parsed.products.length) designs.push({ ...base(sheetName, /REGENERATIV/.test(meta.key) ? "TS e biológicos (regenerativo)" : "TS e biológicos", "tratamento"), family: "TS e sulco", ...parsed, plots: [], varieties: [] });
       continue;
     }
     const varietyRow = headerRowWhere(grid, (h) => h.includes("VARIEDADE") && h.includes("TEC") && !h.includes("TL"));

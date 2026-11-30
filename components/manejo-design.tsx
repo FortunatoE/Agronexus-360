@@ -14,6 +14,9 @@ type Version = { revision: number; deleted: boolean; updatedBy: string; updatedA
 
 const cultureOrder = ["Soja", "Soja regenerativa", "Algodão", "Milho", "Várias culturas"];
 const familyOrder = ["Manejo", "Herbicida", "Fungicida", "Nematicida", "TS e sulco"];
+// O manejo geral posiciona inseticida, fertilizante foliar e adjuvante juntos, na mesma receita.
+const familyLabels: Record<string, string> = { Manejo: "Inseticida, fert. foliar e adjuvante" };
+const familyLabel = (family: string) => familyLabels[family] || family;
 const groupOrder = ["Herbicida", "Fungicida", "Inseticida", "Nematicida", "TS e sulco", "Fert foliar", "Adjuvante", "Regulador", "Desfolha"];
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const dose = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
@@ -119,9 +122,10 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const cultures = [...new Set(sorted.map((design) => design.culture))].sort((a, b) => orderOf(cultureOrder, a) - orderOf(cultureOrder, b) || a.localeCompare(b));
   const activeCulture = cultures.includes(culture) ? culture : cultures[0] || "";
   const inCulture = sorted.filter((design) => design.culture === activeCulture);
-  const groups = [...new Set(inCulture.flatMap((design) => design.products.map((product) => product.group)))].sort((a, b) => orderOf(groupOrder, a) - orderOf(groupOrder, b) || a.localeCompare(b));
+  // Filtro por manejo (família), como os coordenadores planejam: herbicida, fungicida… separados.
+  const groups = [...new Set(inCulture.map((design) => design.family))].sort((a, b) => orderOf(familyOrder, a) - orderOf(familyOrder, b) || a.localeCompare(b));
   const activeGroup = group === "Todos" || groups.includes(group) ? group : "Todos";
-  const visible = inCulture.filter((design) => activeGroup === "Todos" || design.products.some((product) => product.group === activeGroup) || !design.products.length);
+  const visible = inCulture.filter((design) => activeGroup === "Todos" || design.family === activeGroup);
   const selected = visible.find((design) => design.id === selectedId) || visible[0];
   const families = [...new Set([...familyOrder, ...sorted.map((design) => design.family)])];
   const productNames = [...new Set(sorted.flatMap((design) => design.products.map((product) => product.product)))].sort();
@@ -241,7 +245,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap gap-2" aria-label="Grupo">
+          <div className="flex flex-wrap gap-2" aria-label="Manejo">
             {["Todos", ...groups].map((item) => (
               <button
                 aria-pressed={item === activeGroup}
@@ -250,7 +254,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 onClick={() => { setGroup(item); setSelectedId(""); }}
                 type="button"
               >
-                {item}
+                {item === "Todos" ? "Todos" : familyLabel(item)}
               </button>
             ))}
           </div>
@@ -259,7 +263,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
             <nav aria-label="Manejos" className="grid max-h-[760px] content-start gap-3 overflow-y-auto pr-1">
               {[...new Set(visible.map((design) => design.family))].map((family) => (
                 <div key={family}>
-                  <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">{family}</p>
+                  <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">{familyLabel(family)}</p>
                   <ul className="grid gap-1.5">
                     {visible.filter((design) => design.family === family).map((design) => {
                       const area = designArea(design);
@@ -285,7 +289,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                   </ul>
                 </div>
               ))}
-              {!visible.length ? <p className="text-sm text-slate-500">Nenhum manejo com {activeGroup.toLowerCase()} nesta cultura.</p> : null}
+              {!visible.length ? <p className="text-sm text-slate-500">Nenhum manejo de {familyLabel(activeGroup).toLowerCase()} nesta cultura.</p> : null}
             </nav>
             {selected?.format === "posicionamento" ? (
               <HerbicidePositioning base={plotBase} busy={busy} design={rawOf(selected)} isAdmin={isAdmin} key={selected.id} onSave={(positioning) => savePositioning(selected, positioning)} />
@@ -294,7 +298,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 busy={busy}
                 coverage={resolved.get(selected.id)}
                 design={selected}
-                group={activeGroup}
+                group="Todos"
                 isAdmin={isAdmin}
                 onDelete={() => void remove(selected)}
                 onDuplicate={() => setDraft({ ...toDraft(rawOf(selected)), id: "", revision: 0, name: `${selected.name} (cópia)`, source: "" })}

@@ -480,6 +480,7 @@ function parseManejoWorkbook(xlsx, data, fileName) {
 			const parsed = parseTreatment(grid);
 			if (parsed.products.length) designs.push({
 				...base(sheetName, /REGENERATIV/.test(meta.key) ? "TS e biológicos (regenerativo)" : "TS e biológicos", "tratamento"),
+				family: "TS e sulco",
 				...parsed,
 				plots: [],
 				varieties: []
