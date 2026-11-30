@@ -10,6 +10,7 @@
   <a href="https://agronexus-360.vercel.app">Aplicação em produção</a> ·
   <a href="#novidades--novembro-de-2026">Novidades</a> ·
   <a href="#arquitetura-atual">Arquitetura</a> ·
+  <a href="#planejamento-de-safra">Planejamento</a> ·
   <a href="#motor-de-conciliação">Conciliação</a> ·
   <a href="#logística-de-carregamento">Logística</a> ·
   <a href="#fechamentos-comerciais">Fechamentos</a>
@@ -32,8 +33,9 @@
 - [Capacidades da plataforma](#capacidades-da-plataforma)
 - [Arquitetura atual](#arquitetura-atual)
 - [Fontes de dados e importação](#fontes-de-dados-e-importação)
-- [Planejamento de manejo](#planejamento-de-manejo)
-- [Talhões e variedades](#talhões-e-variedades)
+- [Planejamento de safra](#planejamento-de-safra)
+  - [Planejamento de manejo](#planejamento-de-manejo)
+  - [Talhões e variedades](#talhões-e-variedades)
 - [Motor de conciliação](#motor-de-conciliação)
 - [Visões operacionais](#visões-operacionais)
 - [Logística de carregamento](#logística-de-carregamento)
@@ -46,6 +48,20 @@
 - [Roadmap técnico](#roadmap-técnico)
 
 ## Novidades — novembro de 2026
+
+### Planejamento de safra (em teste)
+
+- Novo grupo **Planejamento** no menu, com as telas **Talhões e variedades** e **Planejamento de manejo**, liberadas por enquanto só para os usuários de `lib/feature-access.mjs`.
+- **Talhões e variedades**: a base de talhões da safra é editada na aplicação, com versões. Talhões divididos (B, C…) aparecem agrupados e abrem no botão (+). As colunas podem ser ocultadas. Os resumos de safrinha filtram por cultura, e a % de SEM. BE conta só as áreas de algodão.
+- **Planejamento de manejo**: manejos por família (Herbicida, Fungicida, Inseticida/fert. foliar/adjuvante na mesma tela, Nematicida e TS e sulco), editados na aplicação, com versões e exportação para Excel. A soja tem três manejos: Padrão, Regenerativo e Aphelenchoides.
+- **Posicionamento de herbicida talhão a talhão**, no formato da planilha (DAE → etapa → produto), com regras pela cultura e tecnologia da safra anterior, ajustes manuais e copiar e colar entre talhões.
+- Filtros por tecnologia, variedade e contexto (filtros avançados), vários manejos de uma vez com Ctrl+clique, modo tela cheia e **histórico de alterações** com o login de quem alterou.
+
+### Automações
+
+- **Importação automática** dos arquivos do SAP via Power Automate (`/api/imports`).
+- **Painel de automações** em Configurações: agenda, **Atualizar agora**, pausa geral ou por fonte e histórico.
+- **Rotinas de e-mail** das pendências para as unidades.
 
 ### Segurança e dados compartilhados
 
@@ -115,6 +131,8 @@ O objetivo não é apenas exibir indicadores: é deixar explícitas as regras de
 | Premissas | Visão tabulada e editável de dimensões, conversões, centros, núcleos, culturas e regras operacionais. |
 | Logística | Reservas por saldo de pedido SAP, veículos, motoristas, rota multi-item, status, solicitação WebAgil, NF, agendamento, receitas, sequência de paradas e documentos `.eml`/Excel. |
 | Transferências | Solicitação entre fazendas por lote da ZMM_BATCH, etapas fiscal e de receituário, anexos em PDF e exclusão com confirmação. |
+| Talhões e variedades | Base de talhões da safra, editável e com versões: sistema, variedade e tecnologia da soja e da safrinha, divisões de talhão, catálogo de variedades, resumos e exportação. |
+| Planejamento de manejo | O desenho de manejo por cultura e família, ligado à base de talhões: doses por aplicação, posicionamento de herbicida talhão a talhão, filtros, histórico de alterações e exportação Excel. |
 | Fechamentos | Distribuições comercialmente fechadas, por destino ou por fazenda e mês, preço médio hierárquico, forma de pagamento, anotações e vínculo posterior aos pedidos de compra. |
 | Usuários | Login, saída, administração de contas e perfis de administrador ou operador por núcleo. |
 
@@ -161,6 +179,12 @@ Agronexus-360/
 │   ├── users.js                    # Administração de usuários
 │   ├── workspace.js                # Leitura/gravação da base central com permissões
 │   ├── transfers.js                # Transferências entre fazendas
+│   ├── imports.js                  # Importação automática, manejos (kind=manejo) e base de talhões (kind=talhoes)
+│   ├── _manejo.js                  # Gravação e versões dos manejos
+│   ├── _plot-base.js               # Gravação e versões da base de talhões
+│   ├── automations.js              # Painel e fila das automações do SAP
+│   ├── _automations.js             # Estado, eventos e agenda das automações
+│   ├── _automation-schedule.js     # Regras da agenda de extração
 │   ├── routines.js                 # Rotinas de e-mail (administração, prévia e teste)
 │   ├── cron/routines.js            # Execução diária pelo agendamento da Vercel
 │   ├── _routines.js                # Armazenamento, histórico e envio das rotinas
@@ -177,6 +201,14 @@ Agronexus-360/
 │   ├── pending-signals.ts          # Pedidos pendentes (tela e rotinas)
 │   ├── email-routines.ts           # Montagem dos e-mails das rotinas
 │   ├── commercial-closings.ts      # Resolução e visão dos fechamentos
+│   ├── plot-base.ts                # Base de talhões e variedades, divisões e resumos
+│   ├── manejo-model.ts             # Modelo dos manejos, versões e exportação
+│   ├── manejo-coverage.ts          # Quais talhões cada manejo cobre
+│   ├── manejo-parse.ts             # Leitura das planilhas de manejo (carga inicial)
+│   ├── herbicide-positioning.ts    # Posicionamento de herbicida por talhão
+│   ├── planning-log.ts             # Histórico de alterações do planejamento
+│   ├── feature-access.mjs          # Usuários liberados para as telas em teste
+│   ├── import-parse.ts             # Leitura das fontes (tela e Power Automate)
 │   ├── data-freshness.ts           # Idade da base
 │   ├── merchandise-group.ts        # Padronização do grupo de mercadorias
 │   ├── view-routing.ts             # Endereço de cada tela
@@ -258,7 +290,37 @@ O site não aciona o SAP diretamente: um fluxo de nuvem consulta `POST /api/auto
 - Com a automação pausada, nada começa e os arquivos recebidos não alteram a base.
 - Tabelas: `agronexus_automation_settings` e `agronexus_automation_events`. Regras da agenda em `api/_automation-schedule.js`.
 
-## Planejamento de manejo
+## Planejamento de safra
+
+O grupo **Planejamento** guarda o **desenho** da safra: o que os coordenadores definem para cada talhão antes de qualquer lançamento no SAP. Ele é separado do planejamento importado (a fonte `PLANEJAMENTO`), que é o lançamento desse desenho no sistema.
+
+```mermaid
+flowchart LR
+    TV[Talhões e variedades<br/>sistema, variedade, tecnologia,<br/>safra anterior] --> COB[Abrangência<br/>de cada manejo]
+    COB --> MAN[Planejamento de manejo<br/>doses por aplicação]
+    TV --> POS[Posicionamento de herbicida<br/>talhão a talhão]
+    POS --> MAN
+    MAN --> XLS[Exportação Excel]
+    MAN -. desenho seguido .-> SAP[Lançamento no SAP<br/>fonte PLANEJAMENTO]
+```
+
+**Princípios**
+
+- **A base de talhões é a fonte única.** Talhão, área, sistema, variedade e tecnologia vêm de Talhões e variedades. Quem muda a base muda, ao mesmo tempo, a área e o volume de todos os manejos.
+- **Editar na aplicação, não reimportar.** As planilhas dos coordenadores foram só a carga inicial. Agora tudo é editado na tela e extraído em Excel quando preciso.
+- **Tudo tem versão e autor.** Manejos e base de talhões guardam cada gravação, e qualquer versão pode ser restaurada. O histórico de alterações mostra o que mudou, quem mudou e quando.
+- **A regra sugere e o coordenador decide.** No herbicida, a regra escolhe a opção pelo contexto do talhão. O ajuste manual fica marcado (✎) e é preservado.
+- **Liberação gradual.** As telas estão em teste na produção, só para os usuários de `lib/feature-access.mjs`. Para liberar a mais pessoas, basta incluir o nome ou login nessa lista.
+
+**Como o coordenador usa**
+
+1. Confere a safra em **Talhões e variedades**: variedade e tecnologia de cada talhão, divisões e cultura da safra anterior.
+2. Em **Planejamento de manejo**, filtra pela cultura, tecnologia ou variedade e abre um ou mais manejos (Ctrl+clique).
+3. No **herbicida**, revisa o posicionamento talhão a talhão: soqueira e rebrota dependem da cultura anterior (algodão ou milho), o pré também, o pós depende da tecnologia da soja plantada, e a dessecação é padrão.
+4. Em **Fungicida**, **Inseticida, fert. foliar e adjuvante**, **Nematicida** (counter) e **TS e sulco**, ajusta produtos, DAE e doses.
+5. Exporta para Excel e acompanha as mudanças no **histórico de alterações**.
+
+### Planejamento de manejo
 
 Tela **Planejamento de manejo** (menu Planejamento): o desenho a ser seguido por cultura e grupo. **Não se relaciona com o planejamento importado**: o planejamento do SAP é o lançamento desse desenho.
 
@@ -275,7 +337,7 @@ Tela **Planejamento de manejo** (menu Planejamento): o desenho a ser seguido por
 - **Carga inicial:** os manejos vieram das planilhas dos coordenadores (MANEJO, HERBICIDA, FUNGICIDA, TS e SULCO, COUNTER), lidas por `lib/manejo-parse.ts` (formatos receita, por talhão e por variedade, reconhecidos pelos cabeçalhos). Cada manejo guarda a origem (arquivo e aba). As planilhas não são mais importadas, para não sobrescrever o que foi editado.
 - API em `/api/imports?kind=manejo` (GET lista e `&history=<id>`; POST `save` e `delete`), regras em `lib/manejo-model.ts`. Tabelas `agronexus_manejo_designs` e `agronexus_manejo_versions`.
 
-## Talhões e variedades
+### Talhões e variedades
 
 Tela **Talhões e variedades** (menu Planejamento): a base que orienta o planejamento. Para cada talhão da safra, o sistema (ex.: SOJA + ALGODÃO), a variedade e a tecnologia da soja e da safrinha, STS, sementes por metro, núcleo e variedade BJ, datas de plantio e colheita, população e semente própria; mais o catálogo de variedades (padrão BE e BJ, cultura, tecnologia, sementes por metro ou população, STS e ciclo).
 
@@ -670,6 +732,7 @@ npm test
 ```
 
 - Os testes de regras (indicadores, saldo a faturar, idade da base, permissões de campos e rotas) rodam sem banco.
+- O planejamento tem testes próprios: `plot-base` (base de talhões e divisões), `manejo` (leitura das planilhas, abrangência e exportação), `herbicide-positioning` (regras e ajustes por talhão) e `planning-log` (histórico de alterações). As automações são cobertas por `automations` e `imports`.
 - Os testes das APIs só rodam com `TEST_DATABASE_URL` apontando para um **banco de teste**, pela conexão direta, sem pooler. Sem essa variável, são pulados.
 
 A cada pull request e push no `main`, o GitHub Actions roda `npm test` e o build. A verificação sinaliza falhas, mas sozinha não impede o deploy da Vercel; para isso, trabalhe por pull request e exija a verificação aprovada antes do merge.
@@ -720,6 +783,9 @@ Abas abertas durante uma atualização podem precisar ser recarregadas.
 
 | Horizonte | Evolução | Valor esperado |
 | --- | --- | --- |
+| Curto prazo | Liberar o grupo Planejamento para os coordenadores, com perfil próprio de edição. | O desenho da safra deixa de depender das planilhas. |
+| Curto prazo | Levar o posicionamento talhão a talhão (hoje no herbicida) para fungicida e inseticida. | A mesma visão por contexto em todos os manejos. |
+| Médio prazo | Comparar o desenho de manejo com o planejamento lançado no SAP. | Ver onde o lançamento diverge do que foi desenhado. |
 | Curto prazo | Aumentar cobertura de testes do motor de conciliação e contratos de importação. | Mais segurança ao evoluir regras críticas. |
 | Curto prazo | Dividir `app/page.tsx` por módulo e levar as regras para `lib/`. | Manutenção mais simples e regras testáveis. |
 | Curto prazo | Aplicar também no servidor o recorte das planilhas por núcleo. | Cada perfil recebe somente o necessário. |
