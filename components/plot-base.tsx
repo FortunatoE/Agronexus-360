@@ -464,31 +464,49 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-// SEM. BE (semente própria) por tecnologia da soja: área e % em Sim e Não.
+// SEM. BE (semente própria): só nas áreas de algodão (sistema com ALGODÃO), como na planilha
+// de variedades; agrupado pela tecnologia do algodão (TEC3) ou da soja (TEC2).
 function SeedBETable({ plots }: { plots: BasePlot[] }) {
-  const techs = summarize(plots, (plot) => plot.soyTech).map((row) => row.label);
+  const [by, setBy] = useState<"safrinhaTech" | "soyTech">("safrinhaTech");
+  const cotton = plots.filter((plot) => /ALGOD/i.test(plot.system));
+  const cottonArea = cotton.reduce((sum, plot) => sum + plot.area, 0);
+  const techs = summarize(cotton, (plot) => plot[by]).map((row) => row.label);
   const lines = [...techs, "Total"].map((tech) => {
-    const list = tech === "Total" ? plots : plots.filter((plot) => (plot.soyTech || "—") === tech);
+    const list = tech === "Total" ? cotton : cotton.filter((plot) => (plot[by] || "—") === tech);
     const yes = list.filter((plot) => plot.ownSeed).reduce((sum, plot) => sum + plot.area, 0);
     const total = list.reduce((sum, plot) => sum + plot.area, 0);
     return { tech, yes, no: total - yes, total };
   });
+  const percent = (part: number, whole: number) => (whole ? `${decimal.format((part / whole) * 100)}%` : "—");
   return (
-    <table className="mt-2 w-full text-sm" aria-label="SEM. BE por tecnologia">
-      <thead className="text-xs uppercase text-slate-500">
-        <tr><th className="py-1 text-left">Tecnologia</th><th className="py-1 text-right">Sim (ha)</th><th className="py-1 text-right">% Sim</th><th className="py-1 text-right">Não (ha)</th><th className="py-1 text-right">% Não</th></tr>
-      </thead>
-      <tbody className="divide-y divide-slate-100">
-        {lines.map((line) => (
-          <tr className={line.tech === "Total" ? "font-semibold" : undefined} key={line.tech}>
-            <td className="py-1">{line.tech}</td>
-            <td className="py-1 text-right tabular-nums">{whole.format(line.yes)}</td>
-            <td className="py-1 text-right tabular-nums">{line.total ? decimal.format((line.yes / line.total) * 100) : "—"}%</td>
-            <td className="py-1 text-right tabular-nums">{whole.format(line.no)}</td>
-            <td className="py-1 text-right tabular-nums">{line.total ? decimal.format((line.no / line.total) * 100) : "—"}%</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="mt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <span>Somente áreas de algodão: {whole.format(cottonArea)} ha.</span>
+        <label className="flex items-center gap-1.5">
+          Agrupar por
+          <select className="rounded-md border border-slate-300 px-1.5 py-0.5" onChange={(event) => setBy(event.target.value as "safrinhaTech" | "soyTech")} value={by}>
+            <option value="safrinhaTech">tecnologia do algodão (TEC3)</option>
+            <option value="soyTech">tecnologia da soja (TEC2)</option>
+          </select>
+        </label>
+      </div>
+      <table className="mt-2 w-full text-sm" aria-label="SEM. BE por tecnologia">
+        <thead className="text-xs uppercase text-slate-500">
+          <tr><th className="py-1 text-left">Tecnologia</th><th className="py-1 text-right">Sim (ha)</th><th className="py-1 text-right">% Sim</th><th className="py-1 text-right">Não (ha)</th><th className="py-1 text-right">% Não</th><th className="py-1 text-right">% do algodão</th></tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {lines.map((line) => (
+            <tr className={line.tech === "Total" ? "font-semibold" : undefined} key={line.tech}>
+              <td className="py-1">{line.tech}</td>
+              <td className="py-1 text-right tabular-nums">{whole.format(line.yes)}</td>
+              <td className="py-1 text-right tabular-nums">{percent(line.yes, line.total)}</td>
+              <td className="py-1 text-right tabular-nums">{whole.format(line.no)}</td>
+              <td className="py-1 text-right tabular-nums">{percent(line.no, line.total)}</td>
+              <td className="py-1 text-right tabular-nums">{percent(line.total, cottonArea)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
