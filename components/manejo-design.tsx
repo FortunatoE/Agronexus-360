@@ -5,7 +5,7 @@ import { designArea, hectareDose, productVolume, type ManejoApplication, type Ma
 import { designGrid, designPlotRows, designRows, sheetName, type StoredDesign } from "@/lib/manejo-model";
 import { coverageModes, coverageOptions, describeCoverage, normalizeCoverage, resolveCoverage, type Coverage, type ResolvedCoverage } from "@/lib/manejo-coverage";
 import type { PlotBase } from "@/lib/plot-base";
-import { positioningExport, type Positioning } from "@/lib/herbicide-positioning";
+import { positioningSheet, type Positioning } from "@/lib/herbicide-positioning";
 import { HerbicidePositioning } from "@/components/herbicide-positioning";
 
 type DraftProduct = Omit<ManejoProduct, "doses"> & { doses: Record<string, number | string> };
@@ -66,7 +66,7 @@ async function exportBook(designs: StoredDesign[], fileName: string, base: PlotB
   for (const design of designs) {
     // Posicionamento: a planilha talhão a talhão (precisa da base de talhões).
     if (design.format === "posicionamento") {
-      if (base && design.positioning) XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(positioningExport(design.positioning, base).plots), sheetName(`${design.culture.slice(0, 4)} ${design.name}`, used));
+      if (base && design.positioning) XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(positioningSheet(design.positioning, base)), sheetName(`${design.culture.slice(0, 4)} ${design.name}`, used));
       continue;
     }
     const sheet = XLSX.utils.aoa_to_sheet(designGrid(design));

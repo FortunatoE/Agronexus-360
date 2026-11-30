@@ -173,3 +173,32 @@ export function positioningExport(positioning: Positioning, base: PlotBase) {
   const rules = positioning.stages.flatMap((stage) => stage.options.map((option, index) => ({ Etapa: stage.label, Momento: stage.timing, Prioridade: index + 1, Opção: option.name, Condição: describeCondition(option.when), Receita: describeRecipe(option) })));
   return { plots, doses, rules, volumes: positioningVolumes(positioning, base).map((item) => ({ Grupo: item.group, Produto: item.product, Volume: item.volume, ...Object.fromEntries(Object.entries(item.byNucleus).sort()) })) };
 }
+
+// Colunas de produto de cada etapa: todos os produtos que aparecem em alguma opção, na ordem em que surgem.
+export function stageProducts(stage: PositionStage) {
+  const seen = new Map<string, string>();
+  for (const option of stage.options) for (const item of option.products) if (!seen.has(plain(item.product))) seen.set(plain(item.product), item.product);
+  return [...seen.values()];
+}
+
+export function doseIn(stage: PositionStage, optionId: string | null, product: string) {
+  const option = stage.options.find((item) => item.id === optionId);
+  return option?.products.find((item) => plain(item.product) === plain(product))?.dose ?? null;
+}
+
+// Planilha no formato dos coordenadores: talhão nas linhas; nas colunas DAE → etapa → produto; doses nas células.
+export function positioningSheet(positioning: Positioning, base: PlotBase) {
+  const context = ["NUCLEO", "FAZENDA", "TL", "AREA", "CULTURA", "CULTURA SAFRA ANTERIOR", "VARIEDADE SAFRA ANTERIOR", "SOJA", "TEC2"];
+  const columns = positioning.stages.flatMap((stage) => stageProducts(stage).map((product) => ({ stage, product })));
+  const blank = context.map(() => "");
+  const header: (string | number)[][] = [
+    [...blank.slice(0, -1), "DAE", ...columns.map(({ stage }) => (stage.dae ?? stage.timing) || "")],
+    [...blank.slice(0, -1), "ETAPA", ...columns.map(({ stage }) => stage.label)],
+    [...context, ...columns.map(({ product }) => product)],
+  ];
+  const rows = planPositioning(positioning, base).map((row) => [
+    row.plot.nucleus, row.plot.farm, row.plot.plot, row.plot.area, row.plot.system, row.plot.prevSystem, row.plot.prevSafrinha, row.plot.soy, row.plot.soyTech,
+    ...columns.map(({ stage, product }) => doseIn(stage, row.choices[stage.key].optionId, product) ?? ""),
+  ]);
+  return [...header, ...rows];
+}

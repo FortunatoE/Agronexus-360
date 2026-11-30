@@ -218,5 +218,57 @@ function positioningExport(positioning, base) {
 		}))
 	};
 }
+function stageProducts(stage) {
+	const seen = /* @__PURE__ */ new Map();
+	for (const option of stage.options) for (const item of option.products) if (!seen.has(plain(item.product))) seen.set(plain(item.product), item.product);
+	return [...seen.values()];
+}
+function doseIn(stage, optionId, product) {
+	return stage.options.find((item) => item.id === optionId)?.products.find((item) => plain(item.product) === plain(product))?.dose ?? null;
+}
+function positioningSheet(positioning, base) {
+	const context = [
+		"NUCLEO",
+		"FAZENDA",
+		"TL",
+		"AREA",
+		"CULTURA",
+		"CULTURA SAFRA ANTERIOR",
+		"VARIEDADE SAFRA ANTERIOR",
+		"SOJA",
+		"TEC2"
+	];
+	const columns = positioning.stages.flatMap((stage) => stageProducts(stage).map((product) => ({
+		stage,
+		product
+	})));
+	const blank = context.map(() => "");
+	const header = [
+		[
+			...blank.slice(0, -1),
+			"DAE",
+			...columns.map(({ stage }) => (stage.dae ?? stage.timing) || "")
+		],
+		[
+			...blank.slice(0, -1),
+			"ETAPA",
+			...columns.map(({ stage }) => stage.label)
+		],
+		[...context, ...columns.map(({ product }) => product)]
+	];
+	const rows = planPositioning(positioning, base).map((row) => [
+		row.plot.nucleus,
+		row.plot.farm,
+		row.plot.plot,
+		row.plot.area,
+		row.plot.system,
+		row.plot.prevSystem,
+		row.plot.prevSafrinha,
+		row.plot.soy,
+		row.plot.soyTech,
+		...columns.map(({ stage, product }) => doseIn(stage, row.choices[stage.key].optionId, product) ?? "")
+	]);
+	return [...header, ...rows];
+}
 //#endregion
-export { PositioningValidationError, chooseStage, conditionLabels, describeCondition, describeRecipe, matchesCondition, noOption, noPreviousCrop, normalizePositioning, optionUsage, planPositioning, plotContext, plotKey, positioningExport, positioningPlots, positioningVolumes, previousCrop };
+export { PositioningValidationError, chooseStage, conditionLabels, describeCondition, describeRecipe, doseIn, matchesCondition, noOption, noPreviousCrop, normalizePositioning, optionUsage, planPositioning, plotContext, plotKey, positioningExport, positioningPlots, positioningSheet, positioningVolumes, previousCrop, stageProducts };

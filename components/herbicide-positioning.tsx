@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import {
   conditionLabels,
   describeCondition,
+  doseIn,
   describeRecipe,
   noOption,
   noPreviousCrop,
@@ -13,6 +14,8 @@ import {
   plotKey,
   positioningExport,
   positioningPlots,
+  positioningSheet,
+  stageProducts,
   positioningVolumes,
   type PositionCondition,
   type PositionOption,
@@ -28,6 +31,9 @@ const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const dose = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const input = "w-full min-w-0 rounded-md border border-slate-300 px-1.5 py-0.5 text-xs";
+// Separador entre etapas (estilo direto: a classe de borda esquerda conflita com o estilo das tabelas).
+const stageEdge = { borderLeft: "2px solid #cbd5e1" };
+const stageEdgeHead = { borderLeft: "2px solid #ffffff" };
 
 // Colunas de contexto da visão talhão a talhão (filtráveis como no Excel).
 const contextColumns: { key: string; label: string; value: (plot: BasePlot) => string; number?: boolean }[] = [
@@ -89,7 +95,8 @@ export function HerbicidePositioning({ base, busy, design, isAdmin, onSave }: {
     const XLSX = await import("xlsx");
     const data = positioningExport(positioning, base);
     const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(data.plots), "Talhões");
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(positioningSheet(positioning, base)), "Talhões");
+    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(data.plots), "Opções por talhão");
     XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(data.doses), "Doses");
     XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(data.rules), "Regras");
     XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(data.volumes), "Volumes");
@@ -143,27 +150,38 @@ export function HerbicidePositioning({ base, busy, design, isAdmin, onSave }: {
             <span className="ml-auto text-sm text-slate-600">{rows.length} talhões · {whole.format(area)} ha</span>
           </div>
           <div className="mt-2 max-h-[640px] overflow-auto rounded-xl border border-slate-200">
+            {/* Como a planilha: talhão nas linhas; nas colunas DAE → etapa → produto; doses nas células. */}
             <table className="text-xs">
               <thead className="sticky top-0 z-20 text-[11px] text-slate-600">
                 <tr>
-                  {contextColumns.map((column) => <th className={`whitespace-nowrap bg-slate-100 px-2 py-1.5 text-left font-semibold uppercase ${column.key === "plot" ? "sticky left-0 z-10" : ""}`} key={column.key} rowSpan={2}>{column.label}</th>)}
-                  {positioning.stages.map((stage) => (
-                    <th className="min-w-[150px] bg-emerald-100 px-2 py-1 text-left font-semibold" key={stage.key}>
-                      {stage.label}
-                      {stage.timing ? <span className="block font-normal text-slate-500">{stage.timing}</span> : null}
+                  {contextColumns.map((column) => <th className={`whitespace-nowrap border-b border-slate-200 bg-slate-100 px-2 py-1.5 text-left align-bottom font-semibold uppercase ${column.key === "plot" ? "sticky left-0 z-10" : ""}`} key={column.key} rowSpan={3}>{column.label}</th>)}
+                  {positioning.stages.map((stage, index) => (
+                    <th className={`px-2 py-1 text-center font-bold ${index % 2 ? "bg-amber-200" : "bg-orange-300"} text-slate-900`} style={stageEdgeHead} colSpan={stageProducts(stage).length + (draft ? 1 : 0) || 1} key={stage.key}>
+                      {stage.dae ?? (stage.timing || "—")}
                     </th>
                   ))}
                 </tr>
                 <tr>
                   {positioning.stages.map((stage) => (
-                    <th className="bg-emerald-50 px-1 py-1" key={stage.key}>
-                      <select aria-label={`Filtrar ${stage.label}`} className={input} onChange={(event) => setFilters({ ...filters, [`etapa:${stage.key}`]: event.target.value })} value={filters[`etapa:${stage.key}`] || ""}>
+                    <th className="bg-emerald-50 px-2 py-1 text-center font-bold uppercase text-slate-700" style={stageEdgeHead} colSpan={stageProducts(stage).length + (draft ? 1 : 0) || 1} key={stage.key}>
+                      <span className="block whitespace-nowrap">{stage.label}</span>
+                      <select aria-label={`Filtrar ${stage.label}`} className={`${input} mt-0.5 font-normal normal-case`} onChange={(event) => setFilters({ ...filters, [`etapa:${stage.key}`]: event.target.value })} value={filters[`etapa:${stage.key}`] || ""}>
                         <option value="">Todas as opções</option>
                         {stage.options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
                         <option value={noOption}>— Não aplica</option>
                       </select>
                     </th>
                   ))}
+                </tr>
+                <tr>
+                  {positioning.stages.flatMap((stage) => [
+                    ...(draft ? [<th className="bg-amber-50 px-1 py-1 text-left font-semibold" key={`${stage.key}-opcao`} style={stageEdgeHead}>Opção</th>] : []),
+                    ...(stageProducts(stage).length
+                      ? stageProducts(stage).map((product, index) => (
+                          <th className="whitespace-nowrap bg-slate-700 px-2 py-1 text-center font-bold uppercase text-white" key={`${stage.key}-${product}`} style={index === 0 && !draft ? stageEdgeHead : undefined}>{product}</th>
+                        ))
+                      : [<th className="bg-slate-700 px-2 py-1 text-white" key={`${stage.key}-vazio`} style={stageEdgeHead}>—</th>]),
+                  ])}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -174,35 +192,42 @@ export function HerbicidePositioning({ base, busy, design, isAdmin, onSave }: {
                         {column.number ? whole.format(row.plot.area) : column.value(row.plot)}
                       </td>
                     ))}
-                    {positioning.stages.map((stage) => {
+                    {positioning.stages.flatMap((stage) => {
                       const choice = row.choices[stage.key];
                       const option = stage.options.find((item) => item.id === choice.optionId);
+                      const products = stageProducts(stage);
+                      const title = `${stage.label}: ${option ? `${option.name} · ${describeRecipe(option)}` : "não aplica"}${choice.manual ? " · ajustado manualmente" : ""}`;
+                      const cells = [];
                       if (draft) {
                         const overrideValue = draft.overrides[plotKey(row.plot)]?.[stage.key] ?? "auto";
                         const automatic = stage.options.find((item) => item.id === choice.automaticId);
-                        return (
-                          <td className="px-1 py-0.5" key={stage.key}>
-                            <select aria-label={`${stage.label} ${row.plot.plot}`} className={`${input} ${choice.manual ? "border-amber-400 bg-amber-50" : ""}`} onChange={(event) => setOverride(row.plot, stage.key, event.target.value)} value={overrideValue}>
+                        cells.push(
+                          <td className="px-1 py-0.5" style={stageEdge} key={`${stage.key}-opcao`}>
+                            <select aria-label={`${stage.label} ${row.plot.plot}`} className={`${input} min-w-[130px] ${choice.manual ? "border-amber-400 bg-amber-50" : ""}`} onChange={(event) => setOverride(row.plot, stage.key, event.target.value)} value={overrideValue}>
                               <option value="auto">Automático: {automatic?.name || "não aplica"}</option>
                               {stage.options.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                               <option value={noOption}>Não aplicar</option>
                             </select>
-                          </td>
+                          </td>,
                         );
                       }
-                      return (
-                        <td className={`whitespace-nowrap px-2 py-1 ${option ? "" : "text-slate-300"} ${choice.manual ? "bg-amber-50" : ""}`} key={stage.key} title={option ? `${describeRecipe(option)}${choice.manual ? " · ajustado manualmente" : ""}` : "Não aplica"}>
-                          {option ? option.name : "—"}
-                          {choice.manual ? <span className="ml-1 text-amber-700" aria-label="ajustado manualmente">✎</span> : null}
-                        </td>
-                      );
+                      if (!products.length) cells.push(<td className="px-2 py-1 text-center text-slate-300" style={stageEdge} key={`${stage.key}-vazio`}>–</td>);
+                      products.forEach((product, index) => {
+                        const value = doseIn(stage, choice.optionId, product);
+                        cells.push(
+                          <td className={`px-2 py-1 text-right tabular-nums ${value === null ? "text-slate-300" : "font-medium"} ${choice.manual ? "bg-amber-50" : ""}`} key={`${stage.key}-${product}`} style={index === 0 && !draft ? stageEdge : undefined} title={title}>
+                            {value === null ? "–" : dose.format(value)}
+                          </td>,
+                        );
+                      });
+                      return cells;
                     })}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="mt-1 text-xs text-slate-500">Passe o mouse sobre a opção para ver a receita. ✎ = escolhido manualmente (diferente da regra).</p>
+          <p className="mt-1 text-xs text-slate-500">Doses por hectare. Passe o mouse sobre uma dose para ver a opção da etapa; fundo amarelo = escolhido manualmente (diferente da regra). Filtre cada etapa pela opção no cabeçalho.</p>
         </section>
       ) : null}
 

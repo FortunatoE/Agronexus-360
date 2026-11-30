@@ -46,3 +46,15 @@ test("volumes por produto e exportação talhão a talhão", () => {
   assert.equal(exported.plots.find((row) => row.TL === "T-03").Pós, "Padrão (ajustado)");
   assert.ok(exported.rules.some((row) => row.Condição === "Tecnologia da soja: I2X"));
 });
+
+test("planilha talhão a talhão: DAE, etapa e produto nas colunas; doses nas células", async () => {
+  const { positioningSheet, stageProducts } = await import("../api/_generated/herbicide-positioning.mjs");
+  assert.deepEqual(stageProducts(positioning.stages[1]), ["XTENDIMAX", "POQUER"]);
+  const sheet = positioningSheet(positioning, base);
+  assert.deepEqual(sheet[1].slice(8), ["ETAPA", "Toco", "Toco", "Pós", "Pós"]);
+  assert.deepEqual(sheet[2].slice(9), ["MIRANT", "ASSIST", "XTENDIMAX", "POQUER"]);
+  const t01 = sheet.find((row) => row[2] === "T-01");
+  const t03 = sheet.find((row) => row[2] === "T-03");
+  assert.deepEqual(t01.slice(9), [2, 0.5, 1, ""]);
+  assert.deepEqual(t03.slice(9), ["", "", "", 1], "sem toco; pós ajustado para o padrão");
+});
