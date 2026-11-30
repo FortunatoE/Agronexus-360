@@ -53,10 +53,10 @@ export const plotColumns: { key: keyof BasePlot; label: string; group: "Talhão"
   { key: "soyTech", label: "TEC2", group: "Soja", kind: "text" },
   { key: "plantingDate", label: "DATA DE PLANTIO", group: "Soja", kind: "date" },
   { key: "harvestDate", label: "DATA DE COLHEITA", group: "Soja", kind: "date" },
+  { key: "ownSeed", label: "SEM. BE", group: "Soja", kind: "bool" },
   { key: "safrinha", label: "SAFRINHA", group: "Safrinha", kind: "text" },
   { key: "safrinhaTech", label: "TEC3", group: "Safrinha", kind: "text" },
   { key: "population", label: "POP.", group: "Safrinha", kind: "number" },
-  { key: "ownSeed", label: "SEM. BE", group: "Soja", kind: "bool" },
 ];
 
 const clean = (value: unknown, max = 80) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);

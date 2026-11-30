@@ -25,7 +25,7 @@ const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 const input = "w-full min-w-0 rounded-md border border-slate-300 px-1.5 py-0.5 text-xs";
 const hiddenColumnsKey = "agronexus:talhoes:colunas-ocultas";
 const seasonTitle: Record<string, string> = { Soja: "Safra", Safrinha: "Safrinha" };
-const groupColors: Record<string, string> = { Talhão: "bg-slate-100", Soja: "bg-emerald-50", Safrinha: "bg-amber-50", "Safra anterior": "bg-slate-50" };
+const groupColors: Record<string, string> = { Talhão: "bg-slate-100", Soja: "bg-emerald-100", Safrinha: "bg-amber-100", "Safra anterior": "bg-slate-50" };
 const widths: Partial<Record<keyof BasePlot, string>> = { soyManejo: "w-40", nucleus: "w-20", farm: "w-32", plot: "w-20", area: "w-16", system: "w-36", soy: "w-48", safrinha: "w-40", prevSoy: "w-44", prevSafrinha: "w-40", varietyBJ: "w-44", plantingDate: "w-28", harvestDate: "w-28" };
 
 async function api<T>(query = "", body?: object): Promise<T> {
@@ -333,8 +333,14 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
                 <table className="text-xs">
                   <thead className="sticky top-0 z-20 text-[11px] uppercase text-slate-600">
                     <tr>
-                      {[...new Set(columns.map((column) => column.group))].map((group) => (
-                        <th className={`border-b border-slate-200 px-2 py-1 text-left font-bold ${groupColors[group]}`} colSpan={columns.filter((column) => column.group === group).length} key={group}>{seasonTitle[group] ? `${seasonTitle[group]} ${current.season}` : group}</th>
+                      {/* Um título por sequência de colunas do mesmo grupo, na ordem em que aparecem. */}
+                      {columns.reduce<{ group: string; span: number }[]>((runs, column) => {
+                        const last = runs.at(-1);
+                        if (last && last.group === column.group) last.span += 1;
+                        else runs.push({ group: column.group, span: 1 });
+                        return runs;
+                      }, []).map((run, index) => (
+                        <th className={`border-b border-slate-200 px-2 py-1 text-left font-bold ${groupColors[run.group]}`} colSpan={run.span} key={`${run.group}-${index}`}>{seasonTitle[run.group] ? `${seasonTitle[run.group]} ${current.season}` : run.group}</th>
                       ))}
                       {draft ? <th className="bg-white" /> : null}
                     </tr>

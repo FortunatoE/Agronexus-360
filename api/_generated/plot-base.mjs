@@ -104,6 +104,12 @@ var plotColumns = [
 		kind: "date"
 	},
 	{
+		key: "ownSeed",
+		label: "SEM. BE",
+		group: "Soja",
+		kind: "bool"
+	},
+	{
 		key: "safrinha",
 		label: "SAFRINHA",
 		group: "Safrinha",
@@ -120,12 +126,6 @@ var plotColumns = [
 		label: "POP.",
 		group: "Safrinha",
 		kind: "number"
-	},
-	{
-		key: "ownSeed",
-		label: "SEM. BE",
-		group: "Soja",
-		kind: "bool"
 	}
 ];
 var clean = (value, max = 80) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
