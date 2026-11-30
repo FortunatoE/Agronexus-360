@@ -60,12 +60,12 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
   design: StoredDesign;
   isAdmin: boolean;
   // Filtro de tecnologia/variedade vindo da lista de manejos: já filtra a grade.
-  focus?: { tech: string; variety: string } | null;
+  focus?: { match: (plot: null, base: BasePlot) => boolean; label: string } | null;
   onSave: (positioning: Positioning) => Promise<boolean>;
 }) {
   const [tab, setTab] = useState<Tab>("talhoes");
   const [draft, setDraft] = useState<Positioning | null>(null);
-  const [filters, setFilters] = useState<Filters>(() => ({ ...(focus?.tech ? { soyTech: focus.tech } : {}), ...(focus?.variety ? { soy: focus.variety } : {}) }));
+  const [filters, setFilters] = useState<Filters>({});
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [newProduct, setNewProduct] = useState<Record<string, string>>({});
@@ -89,7 +89,8 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
   if (!base) return <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">O posicionamento depende da base de talhões e variedades, que não está disponível.</p>;
 
   const term = search.trim().toLocaleLowerCase("pt-BR");
-  const rows = plan.filter((row) =>
+  // Filtros da lista de manejos (tecnologia, variedade, núcleo…) já restringem a grade.
+  const rows = plan.filter((row) => (!focus || focus.match(null, row.plot)) &&
     filterable.every((column) => !filters[column.key] || column.value(row.plot) === filters[column.key]) &&
     positioning.stages.every((stage) => !filters[`etapa:${stage.key}`] || (row.choices[stage.key].optionId ?? noOption) === filters[`etapa:${stage.key}`]) &&
     (!term || contextColumns.some((column) => column.value(row.plot).toLocaleLowerCase("pt-BR").includes(term))));
