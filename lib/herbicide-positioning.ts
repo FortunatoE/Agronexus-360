@@ -44,6 +44,7 @@ export function matchesCondition(when: PositionCondition, context: PlotContext) 
 }
 
 export function describeCondition(when: PositionCondition) {
+  if (when.soyTech.includes("(somente manual)")) return "Só por escolha manual";
   const parts = (Object.keys(conditionLabels) as (keyof PositionCondition)[]).filter((key) => when[key].length).map((key) => `${conditionLabels[key]}: ${when[key].join(", ")}`);
   return parts.join(" · ") || "Padrão (todos os talhões)";
 }
@@ -202,4 +203,67 @@ export function positioningSheet(positioning: Positioning, base: PlotBase) {
     ...columns.map(({ stage, product }) => doseIn(stage, row.choices[stage.key].optionId, product) ?? ""),
   ]);
   return [...header, ...rows];
+}
+
+// ---------- Copiar e colar (linha, etapa ou coluna de um talhão para outros) ----------
+export type CopyMode = "linha" | "etapa" | "coluna";
+export type CopyRequest = { source: string; targets: string[]; mode: CopyMode; stageKey?: string; product?: string };
+export const manualOnly: PositionCondition = { prevCrop: [], prevTech: [], soyTech: ["(somente manual)"] };
+
+const recipeKey = (products: PositionProduct[]) => products.map((item) => `${plain(item.product)}:${item.dose}`).sort().join("|");
+
+// Atribui a opção (ou "não aplicar") ao talhão numa etapa; se for igual à automática, tira o ajuste manual.
+function assign(positioning: Positioning, plot: BasePlot, stage: PositionStage, optionId: string | null) {
+  const key = plotKey(plot);
+  const automatic = chooseStage(stage, plot, {}).optionId;
+  const current = { ...(positioning.overrides[key] || {}) };
+  if (optionId === automatic) delete current[stage.key];
+  else current[stage.key] = optionId ?? noOption;
+  if (Object.keys(current).length) positioning.overrides[key] = current;
+  else delete positioning.overrides[key];
+}
+
+export function copyPositioning(positioning: Positioning, base: PlotBase, request: CopyRequest) {
+  const next: Positioning = structuredClone(positioning);
+  const plots = positioningPlots(base);
+  const byKey = new Map(plots.map((plot) => [plotKey(plot), plot]));
+  const source = byKey.get(plain(request.source));
+  if (!source) return { positioning: next, changed: 0, created: 0 };
+  const targets = request.targets.map((code) => byKey.get(plain(code))).filter((plot): plot is BasePlot => Boolean(plot) && plotKey(plot as BasePlot) !== plotKey(source));
+  const stages = request.mode === "linha" ? next.stages : next.stages.filter((stage) => stage.key === request.stageKey);
+  let changed = 0;
+  let created = 0;
+  for (const stage of stages) {
+    const sourceChoice = chooseStage(stage, source, next.overrides).optionId;
+    for (const plot of targets) {
+      const before = chooseStage(stage, plot, next.overrides).optionId;
+      if (request.mode !== "coluna") {
+        if (before === sourceChoice) continue;
+        assign(next, plot, stage, sourceChoice);
+        changed += 1;
+        continue;
+      }
+      // Coluna: muda só a dose de um produto na receita do talhão (reaproveita ou cria uma opção "ajuste").
+      const product = request.product || "";
+      const sourceItem = stage.options.find((option) => option.id === sourceChoice)?.products.find((item) => plain(item.product) === plain(product));
+      const option = stage.options.find((item) => item.id === before);
+      const products = (option?.products || []).filter((item) => plain(item.product) !== plain(product));
+      if (sourceItem) products.push({ ...sourceItem });
+      if (recipeKey(products) === recipeKey(option?.products || [])) continue;
+      let target = products.length ? stage.options.find((item) => recipeKey(item.products) === recipeKey(products)) : undefined;
+      if (products.length && !target) {
+        target = {
+          id: `aj${stage.options.length + 1}-${created + 1}`,
+          name: `${option?.name ?? "Ajuste"} · ${sourceItem ? `${sourceItem.product} ${String(sourceItem.dose).replace(".", ",")}` : `sem ${product}`}`,
+          when: structuredClone(manualOnly),
+          products,
+        };
+        stage.options.push(target);
+        created += 1;
+      }
+      assign(next, plot, stage, target?.id ?? null);
+      changed += 1;
+    }
+  }
+  return { positioning: next, changed, created };
 }

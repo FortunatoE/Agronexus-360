@@ -35,6 +35,7 @@ function matchesCondition(when, context) {
 	return Object.keys(conditionLabels).every((key) => !when[key].length || when[key].some((value) => plain(value) === plain(context[key])));
 }
 function describeCondition(when) {
+	if (when.soyTech.includes("(somente manual)")) return "Só por escolha manual";
 	return Object.keys(conditionLabels).filter((key) => when[key].length).map((key) => `${conditionLabels[key]}: ${when[key].join(", ")}`).join(" · ") || "Padrão (todos os talhões)";
 }
 var describeRecipe = (option) => option.products.map((item) => `${item.product} ${String(item.dose).replace(".", ",")}`).join(" + ") || "—";
@@ -270,5 +271,71 @@ function positioningSheet(positioning, base) {
 	]);
 	return [...header, ...rows];
 }
+var manualOnly = {
+	prevCrop: [],
+	prevTech: [],
+	soyTech: ["(somente manual)"]
+};
+var recipeKey = (products) => products.map((item) => `${plain(item.product)}:${item.dose}`).sort().join("|");
+function assign(positioning, plot, stage, optionId) {
+	const key = plotKey(plot);
+	const automatic = chooseStage(stage, plot, {}).optionId;
+	const current = { ...positioning.overrides[key] || {} };
+	if (optionId === automatic) delete current[stage.key];
+	else current[stage.key] = optionId ?? "nenhum";
+	if (Object.keys(current).length) positioning.overrides[key] = current;
+	else delete positioning.overrides[key];
+}
+function copyPositioning(positioning, base, request) {
+	const next = structuredClone(positioning);
+	const plots = positioningPlots(base);
+	const byKey = new Map(plots.map((plot) => [plotKey(plot), plot]));
+	const source = byKey.get(plain(request.source));
+	if (!source) return {
+		positioning: next,
+		changed: 0,
+		created: 0
+	};
+	const targets = request.targets.map((code) => byKey.get(plain(code))).filter((plot) => Boolean(plot) && plotKey(plot) !== plotKey(source));
+	const stages = request.mode === "linha" ? next.stages : next.stages.filter((stage) => stage.key === request.stageKey);
+	let changed = 0;
+	let created = 0;
+	for (const stage of stages) {
+		const sourceChoice = chooseStage(stage, source, next.overrides).optionId;
+		for (const plot of targets) {
+			const before = chooseStage(stage, plot, next.overrides).optionId;
+			if (request.mode !== "coluna") {
+				if (before === sourceChoice) continue;
+				assign(next, plot, stage, sourceChoice);
+				changed += 1;
+				continue;
+			}
+			const product = request.product || "";
+			const sourceItem = stage.options.find((option) => option.id === sourceChoice)?.products.find((item) => plain(item.product) === plain(product));
+			const option = stage.options.find((item) => item.id === before);
+			const products = (option?.products || []).filter((item) => plain(item.product) !== plain(product));
+			if (sourceItem) products.push({ ...sourceItem });
+			if (recipeKey(products) === recipeKey(option?.products || [])) continue;
+			let target = products.length ? stage.options.find((item) => recipeKey(item.products) === recipeKey(products)) : void 0;
+			if (products.length && !target) {
+				target = {
+					id: `aj${stage.options.length + 1}-${created + 1}`,
+					name: `${option?.name ?? "Ajuste"} · ${sourceItem ? `${sourceItem.product} ${String(sourceItem.dose).replace(".", ",")}` : `sem ${product}`}`,
+					when: structuredClone(manualOnly),
+					products
+				};
+				stage.options.push(target);
+				created += 1;
+			}
+			assign(next, plot, stage, target?.id ?? null);
+			changed += 1;
+		}
+	}
+	return {
+		positioning: next,
+		changed,
+		created
+	};
+}
 //#endregion
-export { PositioningValidationError, chooseStage, conditionLabels, describeCondition, describeRecipe, doseIn, matchesCondition, noOption, noPreviousCrop, normalizePositioning, optionUsage, planPositioning, plotContext, plotKey, positioningExport, positioningPlots, positioningSheet, positioningVolumes, previousCrop, stageProducts };
+export { PositioningValidationError, chooseStage, conditionLabels, copyPositioning, describeCondition, describeRecipe, doseIn, manualOnly, matchesCondition, noOption, noPreviousCrop, normalizePositioning, optionUsage, planPositioning, plotContext, plotKey, positioningExport, positioningPlots, positioningSheet, positioningVolumes, previousCrop, stageProducts };

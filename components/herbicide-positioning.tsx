@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   conditionLabels,
+  copyPositioning,
   describeCondition,
   doseIn,
   describeRecipe,
@@ -17,6 +18,7 @@ import {
   positioningSheet,
   stageProducts,
   positioningVolumes,
+  type CopyMode,
   type PositionCondition,
   type PositionOption,
   type Positioning,
@@ -69,6 +71,8 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
   const [newProduct, setNewProduct] = useState<Record<string, string>>({});
   // Texto digitado nas doses (mantém "0," enquanto a pessoa digita "0,5").
   const [doseText, setDoseText] = useState<Record<string, string>>({});
+  const [copyStart, setCopyStart] = useState<CopyStart | null>(null);
+  const [copyNotice, setCopyNotice] = useState("");
   const newOptions = useRef(0);
   // Tela cheia: Esc fecha.
   useEffect(() => {
@@ -164,7 +168,7 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
           {isAdmin && !draft ? <button className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-bold text-white" onClick={() => setDraft(structuredClone(design.positioning ?? positioning))} type="button">Editar</button> : null}
           {draft ? (
             <>
-              <button className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => void onSave(draft).then((ok) => { if (ok) { setDraft(null); setDoseText({}); } })} type="button">{busy ? "Salvando…" : "Salvar"}</button>
+              <button className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => void onSave(draft).then((ok) => { if (ok) { setDraft(null); setDoseText({}); setCopyNotice(""); } })} type="button">{busy ? "Salvando…" : "Salvar"}</button>
               <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" disabled={busy} onClick={() => { setDraft(null); setDoseText({}); }} type="button">Cancelar</button>
             </>
           ) : null}
@@ -195,6 +199,13 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
             <span className="ml-auto text-sm text-slate-600">{rows.length} talhões · {whole.format(area)} ha</span>
           </div>
           <datalist id="pos-products">{allProducts.map((item) => <option key={item} value={item} />)}</datalist>
+          {draft ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-2 text-sm">
+              <button className="rounded-lg bg-emerald-800 px-3 py-1 text-sm font-bold text-white" onClick={() => setCopyStart({ source: rows[0]?.plot.plot || plan[0]?.plot.plot || "", mode: "linha" })} type="button">Copiar e colar…</button>
+              <span className="text-xs text-emerald-900">Ou use ⧉ no talhão (linha), na opção (etapa) ou no produto (coluna).</span>
+              {copyNotice ? <span className="text-xs font-semibold text-emerald-900" role="status">{copyNotice}</span> : null}
+            </div>
+          ) : null}
           <div className={`mt-2 overflow-auto rounded-xl border border-slate-200 ${expanded ? "max-h-[calc(100vh-260px)]" : "max-h-[640px]"}`}>
             {/* Como a planilha: talhão nas linhas; nas colunas DAE → etapa → produto; doses nas células. */}
             <table className="text-xs">
@@ -240,6 +251,7 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
                       ? stageProducts(stage).map((product, index) => (
                           <th className="whitespace-nowrap bg-slate-700 px-2 py-1 text-center font-bold uppercase text-white" key={`${stage.key}-${product}`} style={index === 0 && !draft ? stageEdgeHead : undefined}>
                             {product}
+                            {draft ? <button aria-label={`Copiar coluna ${product} de ${stage.label}`} className="ml-1 rounded px-1 text-emerald-200 hover:bg-emerald-700 hover:text-white" onClick={() => setCopyStart({ source: rows[0]?.plot.plot || "", mode: "coluna", stageKey: stage.key, product })} title="Copiar esta coluna (escolha o talhão de origem)" type="button">⧉</button> : null}
                             {draft ? <button aria-label={`Retirar ${product} de ${stage.label}`} className="ml-1 rounded px-1 text-rose-200 hover:bg-rose-700 hover:text-white" onClick={() => removeProduct(stage.key, product)} type="button">×</button> : null}
                           </th>
                         ))
@@ -263,6 +275,7 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
                     {contextColumns.map((column) => (
                       <td className={`whitespace-nowrap px-2 py-1 ${column.number ? "text-right tabular-nums" : ""} ${pinned[column.key] ? "z-10 overflow-hidden text-ellipsis bg-white" : ""} ${column.key === "plot" ? "font-semibold" : ""} ${column.key === "soyTech" ? "shadow-[2px_0_0_#cbd5e1]" : ""}`} key={column.key} style={pinStyle(column.key)} title={pinned[column.key] ? column.value(row.plot) : undefined}>
                         {column.number ? whole.format(row.plot.area) : column.value(row.plot)}
+                        {draft && column.key === "plot" ? <button aria-label={`Copiar linha de ${row.plot.plot}`} className="ml-1 rounded px-1 text-emerald-700 hover:bg-emerald-100" onClick={() => setCopyStart({ source: row.plot.plot, mode: "linha" })} title="Copiar a linha deste talhão" type="button">⧉</button> : null}
                       </td>
                     ))}
                     {positioning.stages.flatMap((stage) => {
@@ -276,11 +289,14 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
                         const automatic = stage.options.find((item) => item.id === choice.automaticId);
                         cells.push(
                           <td className="px-1 py-0.5" style={stageEdge} key={`${stage.key}-opcao`}>
-                            <select aria-label={`${stage.label} ${row.plot.plot}`} className={`${input} min-w-[130px] ${choice.manual ? "border-amber-400 bg-amber-50" : ""}`} onChange={(event) => setOverride(row.plot, stage.key, event.target.value)} value={overrideValue}>
-                              <option value="auto">Automático: {automatic?.name || "não aplica"}</option>
-                              {stage.options.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                              <option value={noOption}>Não aplicar</option>
-                            </select>
+                            <div className="flex items-center gap-0.5">
+                              <select aria-label={`${stage.label} ${row.plot.plot}`} className={`${input} min-w-[130px] ${choice.manual ? "border-amber-400 bg-amber-50" : ""}`} onChange={(event) => setOverride(row.plot, stage.key, event.target.value)} value={overrideValue}>
+                                <option value="auto">Automático: {automatic?.name || "não aplica"}</option>
+                                {stage.options.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                                <option value={noOption}>Não aplicar</option>
+                              </select>
+                              <button aria-label={`Copiar ${stage.label} de ${row.plot.plot}`} className="rounded px-1 text-emerald-700 hover:bg-emerald-100" onClick={() => setCopyStart({ source: row.plot.plot, mode: "etapa", stageKey: stage.key })} title="Copiar esta etapa do talhão" type="button">⧉</button>
+                            </div>
                           </td>,
                         );
                       }
@@ -377,6 +393,16 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
       ) : null}
 
       {tab === "volumes" ? <VolumesTable base={base} positioning={positioning} /> : null}
+      {draft && copyStart ? (
+        <CopyPanel
+          base={base}
+          filtered={rows.map((row) => plotKey(row.plot))}
+          initial={copyStart}
+          onApply={(next, message) => { setDraft(next); setCopyStart(null); setCopyNotice(message); }}
+          onClose={() => setCopyStart(null)}
+          positioning={draft}
+        />
+      ) : null}
     </article>
   );
 }
@@ -461,5 +487,184 @@ function VolumesTable({ base, positioning }: { base: PlotBase; positioning: Posi
       </div>
       <p className="mt-1 text-xs text-slate-500">Volume = dose/ha × área do talhão, somado em todos os talhões que recebem cada opção.</p>
     </section>
+  );
+}
+
+// ---------- Copiar e colar ----------
+type CopyStart = { source: string; mode: CopyMode; stageKey?: string; product?: string };
+const scopes: { key: string; label: string; value?: (plot: BasePlot) => string }[] = [
+  { key: "talhoes", label: "Talhões específicos" },
+  { key: "soy", label: "Variedade da soja (atual)", value: (plot) => plot.soy },
+  { key: "soyTech", label: "Tecnologia da soja (TEC2)", value: (plot) => plot.soyTech },
+  { key: "prevSafrinha", label: "Variedade da safra anterior", value: (plot) => plot.prevSafrinha },
+  { key: "prevTech", label: "Tecnologia da safra anterior", value: (plot) => plot.prevTech },
+  { key: "prevSystem", label: "Cultura da safra anterior", value: (plot) => plot.prevSystem },
+  { key: "nucleus", label: "Núcleo", value: (plot) => plot.nucleus },
+  { key: "farm", label: "Fazenda", value: (plot) => plot.farm },
+  { key: "filtrados", label: "Talhões filtrados na tela" },
+  { key: "todos", label: "Todos os talhões" },
+];
+
+function CopyPanel({ base, filtered, initial, onApply, onClose, positioning }: {
+  base: PlotBase;
+  filtered: string[];
+  initial: CopyStart;
+  onApply: (positioning: Positioning, message: string) => void;
+  onClose: () => void;
+  positioning: Positioning;
+}) {
+  const plan = planPositioning(positioning, base);
+  const [source, setSource] = useState(initial.source);
+  const [mode, setMode] = useState<CopyMode>(initial.mode);
+  const [stageKey, setStageKey] = useState(initial.stageKey || positioning.stages[0]?.key || "");
+  const [product, setProduct] = useState(initial.product || "");
+  const [scope, setScope] = useState("talhoes");
+  const [values, setValues] = useState<string[]>([]);
+  const [search, setSearch] = useState("");
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const stage = positioning.stages.find((item) => item.key === stageKey);
+  const products = stage ? stageProducts(stage) : [];
+  const activeProduct = products.includes(product) ? product : products[0] || "";
+  const sourceKey = plotKey({ plot: source });
+  const sourceRow = plan.find((row) => plotKey(row.plot) === sourceKey);
+  const scopeDef = scopes.find((item) => item.key === scope) ?? scopes[0];
+  const pick = scopeDef.value;
+  const options = pick ? [...new Set(plan.map((row) => pick(row.plot)).filter((value) => value && value !== "0"))].sort((a, b) => a.localeCompare(b, "pt-BR")) : [];
+  const term = search.trim().toLocaleLowerCase("pt-BR");
+  const candidates = plan.filter((row) => {
+    if (plotKey(row.plot) === sourceKey) return false;
+    if (scope === "todos") return true;
+    if (scope === "filtrados") return filtered.includes(plotKey(row.plot));
+    if (scope === "talhoes") return values.includes(row.plot.plot);
+    return pick ? values.includes(pick(row.plot)) : false;
+  });
+  const targets = candidates.filter((row) => !excluded.has(plotKey(row.plot)));
+  const area = targets.reduce((sum, row) => sum + row.plot.area, 0);
+  const optionOf = (key: string) => {
+    const item = positioning.stages.find((entry) => entry.key === key);
+    const option = item?.options.find((entry) => entry.id === sourceRow?.choices[key]?.optionId);
+    return option ? `${option.name} (${describeRecipe(option)})` : "não aplica";
+  };
+  let copied = "Escolha o talhão de origem.";
+  if (sourceRow && mode === "linha") copied = positioning.stages.map((item) => `${item.label}: ${optionOf(item.key)}`).join(" · ");
+  if (sourceRow && mode === "etapa" && stage) copied = `${stage.label}: ${optionOf(stage.key)}`;
+  if (sourceRow && mode === "coluna" && stage) {
+    const dosage = doseIn(stage, sourceRow.choices[stage.key]?.optionId ?? null, activeProduct);
+    copied = `${stage.label} · ${activeProduct}: ${dosage === null ? "sem o produto (será retirado)" : dose.format(dosage)}`;
+  }
+  const modeLabel = mode === "linha" ? "Linha" : mode === "etapa" ? "Etapa" : "Coluna";
+  const apply = () => {
+    const result = copyPositioning(positioning, base, { source, targets: targets.map((row) => row.plot.plot), mode, stageKey, product: activeProduct });
+    const extra = result.created ? `, ${result.created} opção(ões) de ajuste criada(s)` : "";
+    onApply(result.positioning, `${modeLabel} de ${source} colada em ${targets.length} talhão(ões): ${result.changed} alteração(ões)${extra}. Salve para confirmar.`);
+  };
+  const toggleValue = (value: string) => {
+    setValues(values.includes(value) ? values.filter((item) => item !== value) : [...values, value]);
+    setExcluded(new Set());
+  };
+  const choices = scope === "talhoes"
+    ? plan.filter((row) => plotKey(row.plot) !== sourceKey).map((row) => ({ value: row.plot.plot, label: `${row.plot.plot} · ${row.plot.soy}`, haystack: `${row.plot.plot} ${row.plot.soy} ${row.plot.nucleus} ${row.plot.farm}` }))
+    : options.map((value) => ({ value, label: value, haystack: value }));
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-slate-900/40 p-4" role="dialog" aria-modal="true" aria-label="Copiar e colar">
+      <div className="w-full max-w-4xl rounded-2xl bg-white p-5 shadow-xl">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-semibold">Copiar e colar</h3>
+            <p className="text-xs text-slate-500">Copie a linha, uma etapa ou uma coluna (produto) de um talhão e cole em outros. Nada é salvo até você clicar em Salvar.</p>
+          </div>
+          <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={onClose} type="button">Fechar</button>
+        </div>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <label className="grid gap-1 text-sm font-semibold">1. Talhão de origem
+            <select className={`${input} py-1.5 text-sm`} onChange={(event) => setSource(event.target.value)} value={source}>
+              {plan.map((row) => <option key={row.plot.id} value={row.plot.plot}>{row.plot.plot} · {row.plot.soy} · {row.plot.nucleus}</option>)}
+            </select>
+          </label>
+          <fieldset className="grid gap-1 text-sm">
+            <legend className="font-semibold">2. O que copiar</legend>
+            <div className="flex flex-wrap gap-3">
+              {(["linha", "etapa", "coluna"] as CopyMode[]).map((item) => (
+                <label className="flex items-center gap-1" key={item}>
+                  <input checked={mode === item} name="modo-copia" onChange={() => setMode(item)} type="radio" />
+                  {item === "linha" ? "Linha inteira" : item === "etapa" ? "Etapa" : "Coluna (produto)"}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {mode !== "linha" ? (
+            <div className="grid gap-1 text-sm font-semibold">
+              {mode === "coluna" ? "Etapa e produto" : "Etapa"}
+              <div className="flex gap-1">
+                <select aria-label="Etapa a copiar" className={`${input} py-1.5 text-sm`} onChange={(event) => setStageKey(event.target.value)} value={stageKey}>
+                  {positioning.stages.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+                </select>
+                {mode === "coluna" ? (
+                  <select aria-label="Produto a copiar" className={`${input} py-1.5 text-sm`} onChange={(event) => setProduct(event.target.value)} value={activeProduct}>
+                    {products.map((item) => <option key={item}>{item}</option>)}
+                  </select>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+        <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-700"><strong>Valor copiado:</strong> {copied}</p>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-[260px_minmax(0,1fr)]">
+          <label className="grid content-start gap-1 text-sm font-semibold">3. Colar em
+            <select aria-label="Colar em" className={`${input} py-1.5 text-sm`} onChange={(event) => { setScope(event.target.value); setValues([]); setExcluded(new Set()); setSearch(""); }} value={scope}>
+              {scopes.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+            </select>
+          </label>
+          {scope === "talhoes" || pick ? (
+            <div>
+              <input className={`${input} py-1 text-sm`} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar…" value={search} />
+              <div className="mt-1 flex max-h-40 flex-wrap gap-1 overflow-y-auto rounded-lg border border-slate-200 p-2" aria-label="Valores para colar">
+                {choices.filter((item) => !term || item.haystack.toLocaleLowerCase("pt-BR").includes(term)).map((item) => (
+                  <label className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${values.includes(item.value) ? "border-emerald-700 bg-emerald-50" : "border-slate-300"}`} key={item.value}>
+                    <input checked={values.includes(item.value)} onChange={() => toggleValue(item.value)} type="checkbox" />
+                    {item.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="self-center text-xs text-slate-500">{scope === "filtrados" ? `${filtered.length} talhões visíveis com os filtros atuais.` : "Todos os talhões do posicionamento."}</p>
+          )}
+        </div>
+
+        <div className="mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold">4. Talhões que vão receber <span className="font-normal text-slate-500">— desmarque as exceções</span></p>
+            <div className="flex gap-2 text-xs">
+              <button className="rounded border border-slate-300 px-2 py-0.5" onClick={() => setExcluded(new Set())} type="button">Marcar todos</button>
+              <button className="rounded border border-slate-300 px-2 py-0.5" onClick={() => setExcluded(new Set(candidates.map((row) => plotKey(row.plot))))} type="button">Desmarcar todos</button>
+            </div>
+          </div>
+          <div className="mt-1 flex max-h-44 flex-wrap gap-1 overflow-y-auto rounded-lg border border-slate-200 p-2" aria-label="Talhões que vão receber">
+            {candidates.length ? candidates.map((row) => {
+              const key = plotKey(row.plot);
+              const on = !excluded.has(key);
+              return (
+                <label className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${on ? "border-emerald-700 bg-emerald-50" : "border-slate-300 text-slate-400 line-through"}`} key={row.plot.id} title={`${row.plot.soy} · ${row.plot.soyTech} · ${row.plot.nucleus}`}>
+                  <input checked={on} onChange={() => { const next = new Set(excluded); if (on) next.add(key); else next.delete(key); setExcluded(next); }} type="checkbox" />
+                  {row.plot.plot}
+                </label>
+              );
+            }) : <span className="text-xs text-slate-500">Escolha onde colar.</span>}
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+          <span className="text-sm text-slate-600">{targets.length} talhão(ões) · {whole.format(area)} ha{excluded.size ? ` · ${excluded.size} exceção(ões)` : ""}</span>
+          <div className="flex gap-2">
+            <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={onClose} type="button">Cancelar</button>
+            <button className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60" disabled={!targets.length || !sourceRow || (mode !== "linha" && !stage) || (mode === "coluna" && !activeProduct)} onClick={apply} type="button">Colar em {targets.length} talhão(ões)</button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

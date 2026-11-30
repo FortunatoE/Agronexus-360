@@ -64,3 +64,24 @@ test("talhão dividido depois entra no posicionamento pela regra, com o próprio
   const row = planPositioning(positioning, divided).find((item) => item.plot.plot === "T-03B");
   assert.deepEqual(row.choices.pos, { optionId: "i2x", automaticId: "i2x", manual: false }, "não herda o ajuste do T-03");
 });
+
+test("copiar e colar: linha, etapa e coluna para outros talhões", async () => {
+  const { copyPositioning } = await import("../api/_generated/herbicide-positioning.mjs");
+  // Etapa: T-02 (padrão no pós) recebe a escolha do T-01 (dicamba)
+  let r = copyPositioning(positioning, base, { source: "T-01", targets: ["T-02", "T-01"], mode: "etapa", stageKey: "pos" });
+  assert.equal(r.changed, 1, "o próprio talhão de origem é ignorado");
+  assert.equal(chooseStage(r.positioning.stages[1], base.plots[1], r.positioning.overrides).optionId, "i2x");
+  // Linha: T-03 recebe toco e pós do T-01; o ajuste manual que ficaria igual à regra é retirado
+  r = copyPositioning(positioning, base, { source: "T-01", targets: ["T-03"], mode: "linha" });
+  assert.deepEqual(r.positioning.overrides["T-03"], { toco: "alg" }, "pós voltou ao automático (I2X); toco virou ajuste");
+  // Coluna: dose de MIRANT do T-01 no toco copiada para T-02 (sem toco) cria opção de ajuste
+  r = copyPositioning(positioning, base, { source: "T-01", targets: ["T-02"], mode: "coluna", stageKey: "toco", product: "MIRANT" });
+  const created = r.positioning.stages[0].options.at(-1);
+  assert.equal(r.created, 1);
+  assert.deepEqual(created.products, [{ group: "Herbicida", product: "MIRANT", dose: 2 }]);
+  assert.deepEqual(created.when.soyTech, ["(somente manual)"], "opção de ajuste só por escolha manual");
+  assert.equal(r.positioning.overrides["T-02"].toco, created.id);
+  // Coluna repetida com a mesma receita reaproveita a opção
+  const again = copyPositioning(r.positioning, base, { source: "T-01", targets: ["T-03"], mode: "coluna", stageKey: "toco", product: "MIRANT" });
+  assert.equal(again.created, 0);
+});
