@@ -159,6 +159,42 @@ test("gravação de versão antiga depois da migração avisa o administrador e 
   assert.equal((await call(workspace, { user: operator })).body.legacyChangedAt, null);
 });
 
+test("importação na tela soma fontes à versão atual, sem conflito com o Power Automate", { skip }, async () => {
+  // Uma fonte gravada pelo servidor (como faz o Power Automate) muda a revisão da seção.
+  const current = await core.readSection("datasets");
+  assert.ok(await core.writeSection("datasets", { ...current.value, mb52: [{ origem: "automatica" }] }, current.revision));
+  const importsBefore = await core.readSection("imports");
+  assert.ok(await core.writeSection("imports", { ...(importsBefore?.value || {}), mb52: { fileName: "MB52.XLSX", rows: 1 } }, importsBefore?.revision ?? null));
+
+  // A aba aberta antes envia só a fonte que importou, sem revisão: não há conflito.
+  const result = await call(workspace, {
+    method: "PUT",
+    user: admin,
+    body: {
+      keyed: {
+        datasets: { upserts: { cn52: encode([{ origem: "tela" }]) }, removed: [] },
+        imports: { upserts: { cn52: encode({ fileName: "CN52.XLSX", rows: 1 }) }, removed: [] },
+      },
+      collections: { importHistory: { base: null, upserts: [{ id: "h-tela", source: "cn52", importedAt: "2026-12-01T10:00:00.000Z" }], removed: [] } },
+    },
+  });
+  assert.equal(result.status, 200);
+  const datasets = (await core.readSection("datasets")).value;
+  assert.deepEqual(datasets.mb52, [{ origem: "automatica" }]);
+  assert.deepEqual(datasets.cn52, [{ origem: "tela" }]);
+  assert.ok(datasets.estoque, "as demais fontes continuam");
+  const imports = (await core.readSection("imports")).value;
+  assert.equal(imports.mb52.fileName, "MB52.XLSX");
+  assert.equal(imports.cn52.fileName, "CN52.XLSX");
+  assert.equal(result.body.collections.importHistory[0].id, "h-tela");
+
+  // Operador não grava fontes, e seção que não é por fonte é recusada nesse formato.
+  const denied = await call(workspace, { method: "PUT", user: operator, body: { keyed: { datasets: { upserts: { cn52: encode([]) }, removed: [] } } } });
+  assert.equal(denied.status, 403);
+  const invalid = await call(workspace, { method: "PUT", user: admin, body: { keyed: { premises: { upserts: { a: encode(1) }, removed: [] } } } });
+  assert.equal(invalid.status, 400);
+});
+
 test("login bloqueia depois de cinco falhas, mesmo com a senha certa", { skip }, async () => {
   await core.createUser({ username: "teste.bloqueio", password });
   for (let attempt = 0; attempt < 5; attempt += 1) assert.equal((await login("teste.bloqueio", "errada", "10.0.0.2")).status, 401);

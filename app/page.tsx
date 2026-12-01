@@ -1614,7 +1614,29 @@ const workspaceSections = [
 ] as const satisfies readonly (keyof PersistedWorkspace)[];
 type WorkspaceSection = (typeof workspaceSections)[number];
 type WorkspaceSnapshot = Pick<PersistedWorkspace, WorkspaceSection>;
-const collectionSections = new Set<WorkspaceSection>(["tasks", "auditEvents"]);
+const collectionSections = new Set<WorkspaceSection>([
+  "tasks",
+  "auditEvents",
+  "importHistory",
+]);
+// Um objeto por fonte (MB52, CN52…): só as fontes alteradas são enviadas, e o
+// servidor as soma à versão atual. Assim uma importação feita na tela não é
+// perdida quando o Power Automate gravou outra fonte nesse meio tempo, e o envio
+// não leva todas as planilhas juntas (a Vercel recusa acima de ~4,5 MB).
+const keyedSections = new Set<WorkspaceSection>(["datasets", "imports"]);
+
+function keyedPatch(current: unknown, synced: unknown) {
+  const now = (current && typeof current === "object" ? current : {}) as Record<
+    string,
+    unknown
+  >;
+  const before = (synced && typeof synced === "object"
+    ? synced
+    : {}) as Record<string, unknown>;
+  const changed = Object.keys(now).filter((key) => now[key] !== before[key]);
+  const removed = Object.keys(before).filter((key) => !(key in now));
+  return { changed, removed };
+}
 const operatorWritableSections = new Set<WorkspaceSection>([
   "tasks",
   "auditEvents",
@@ -3818,6 +3840,8 @@ export default function Home() {
   const latestWorkspace = useRef<WorkspaceSnapshot | null>(null);
   const workspaceBaselinePending = useRef(false);
   const workspaceSaving = useRef(false);
+  // Resultado do último envio, lido pela importação para só dizer "salvo" de verdade.
+  const lastSaveError = useRef("");
   const workspaceSaveQueued = useRef(false);
   const workspaceHydrated = useRef(false);
   const [alertLimit, setAlertLimit] = useState(alertPageSize);
@@ -3961,13 +3985,13 @@ export default function Home() {
     );
   }
 
-  async function settleWorkspaceSaves() {
+  async function settleWorkspaceSaves(maxWaitMs = 15_000) {
     if (workspaceSaveTimer.current !== null) {
       window.clearTimeout(workspaceSaveTimer.current);
       workspaceSaveTimer.current = null;
     }
     await flushWorkspace();
-    for (let attempt = 0; attempt < 150; attempt += 1) {
+    for (let attempt = 0; attempt < maxWaitMs / 100; attempt += 1) {
       if (!workspaceSaving.current && !workspaceSaveQueued.current) break;
       await new Promise((resolve) => window.setTimeout(resolve, 100));
     }
@@ -4032,6 +4056,10 @@ export default function Home() {
         string,
         { base: string | null; upserts: unknown[]; removed: string[] }
       > = {};
+      const keyed: Record<
+        string,
+        { upserts: Record<string, unknown>; removed: string[] }
+      > = {};
       const sent: Partial<Record<WorkspaceSection, unknown>> = {};
       for (const name of workspaceSections) {
         const value = current[name];
@@ -4039,7 +4067,16 @@ export default function Home() {
         // O servidor recusaria; o operador só registra tarefas e auditoria.
         if (!isAdmin && !operatorWritableSections.has(name)) continue;
         const base = workspaceRevisions.current[name] ?? null;
-        if (collectionSections.has(name)) {
+        if (keyedSections.has(name)) {
+          const patch = keyedPatch(value, synced[name]);
+          if (patch.changed.length || patch.removed.length) {
+            const record = value as Record<string, unknown>;
+            const upserts: Record<string, unknown> = {};
+            for (const key of patch.changed)
+              upserts[key] = await encodeRemoteWorkspace(record[key]);
+            keyed[name] = { upserts, removed: patch.removed };
+          }
+        } else if (collectionSections.has(name)) {
           const patch = collectionPatch(value, synced[name]);
           if (!isAdmin) patch.removed = [];
           if (patch.upserts.length || patch.removed.length)
@@ -4049,11 +4086,16 @@ export default function Home() {
         }
         sent[name] = value;
       }
-      if (!Object.keys(sections).length && !Object.keys(collections).length) {
+      if (
+        !Object.keys(sections).length &&
+        !Object.keys(collections).length &&
+        !Object.keys(keyed).length
+      ) {
         Object.assign(syncedWorkspace.current, sent);
+        lastSaveError.current = "";
         return;
       }
-      const body = JSON.stringify({ sections, collections });
+      const body = JSON.stringify({ sections, collections, keyed });
       const response = await fetch("/api/workspace", {
         method: "PUT",
         credentials: "include",
@@ -4095,6 +4137,14 @@ export default function Home() {
           syncedWorkspace.current.auditEvents = auditValue;
           setAuditEvents(auditValue);
         }
+        if (
+          merged.importHistory &&
+          latestWorkspace.current?.importHistory === sent.importHistory
+        ) {
+          const historyValue = merged.importHistory as ImportHistoryItem[];
+          syncedWorkspace.current.importHistory = historyValue;
+          setImportHistory(historyValue);
+        }
       }
       if (response.status === 409) {
         const labels = [...conflicts]
@@ -4110,16 +4160,23 @@ export default function Home() {
       }
       if (!response.ok)
         throw new Error(
-          result.error || "Não foi possível salvar a carga central.",
+          result.error ||
+            (response.status === 413
+              ? "O envio ficou maior que o limite do servidor e não foi salvo. Importe menos arquivos por vez."
+              : response.status === 401
+                ? "Sessão expirada. Entre novamente para salvar."
+                : `Não foi possível salvar a carga central (erro ${response.status}).`),
         );
+      lastSaveError.current = "";
       setPersistenceError("");
       await saveWorkspace(localWorkspaceSnapshot(current as PersistedWorkspace));
     } catch (error) {
-      setPersistenceError(
+      const text =
         error instanceof Error
           ? error.message
-          : "Não foi possível salvar a carga central.",
-      );
+          : "Não foi possível salvar a carga central.";
+      lastSaveError.current = text;
+      setPersistenceError(text);
     } finally {
       workspaceSaving.current = false;
       if (workspaceSaveQueued.current) {
@@ -7932,6 +7989,23 @@ export default function Home() {
       );
       setUploads({});
       const warnings = loaded.reduce((sum, item) => sum + item.warnings, 0);
+      // Só diz "salvo" depois que o servidor confirmar: espera a tela aplicar a
+      // carga e o envio terminar.
+      setImportProgress("Salvando na base central...");
+      const first = loaded[0];
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (latestWorkspace.current?.imports?.[first.key] === first.summary)
+          break;
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      }
+      // Planilhas grandes levam mais que o normal para comprimir e enviar.
+      await settleWorkspaceSaves(120_000);
+      if (lastSaveError.current || hasUnsavedChanges()) {
+        setMessage(
+          `A carga foi lida, mas não foi salva na base central: ${lastSaveError.current || "o envio não terminou."} Os dados aparecem só nesta aba até salvar; tente importar de novo.`,
+        );
+        return;
+      }
       setMessage(
         `Carga validada e salva na base central. ${warnings ? `${warnings} validação(ões) precisa(m) de revisão no histórico.` : "Os visuais já usam as fontes importadas."}`,
       );

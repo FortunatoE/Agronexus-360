@@ -587,6 +587,8 @@ O administrador pode criar, editar e excluir usuários. A aplicação impede rem
 - Dados operacionais são persistidos na base central e compartilhados entre usuários autorizados.
 - Cada seção é compactada antes de ser gravada e descompactada em worker no navegador.
 - Somente as seções alteradas são enviadas.
+- Planilhas importadas (`datasets`) e o resumo de cada importação (`imports`) são gravados **fonte por fonte**: a tela envia só as fontes alteradas e o servidor as soma à versão atual. Assim, uma importação feita na tela não é recusada nem perdida quando o Power Automate gravou outra fonte nesse meio tempo, e o envio não leva todas as planilhas juntas (a Vercel recusa requisições acima de ~4,5 MB). O histórico de importações é gravado item a item, como tarefas e auditoria.
+- A importação pela tela só informa "salva na base central" depois que o servidor confirma. Se a gravação falhar, a mensagem diz o motivo.
 - A tela de carregamento existe para aguardar dados sem bloquear a interface durante parsing, reconciliação e renderização.
 
 ## Rotinas de e-mail
