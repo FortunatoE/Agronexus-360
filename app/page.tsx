@@ -12036,18 +12036,29 @@ export default function Home() {
           <div className="grid gap-3 px-6 pb-6 md:grid-cols-2">
             {sourceConfig.map((source) => (
               <label
-                className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 p-4 hover:border-emerald-300"
+                className={cn(
+                  "flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-4 hover:border-emerald-300",
+                  uploads[source.key]
+                    ? "border-amber-400 bg-amber-50/70"
+                    : "border-slate-200",
+                )}
                 key={source.key}
               >
                 <input
                   accept=".xlsx,.xls"
                   className="sr-only"
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    // Limpa o campo para que escolher de novo o mesmo arquivo
+                    // (mesmo nome, conteúdo novo) seja detectado.
+                    event.target.value = "";
+                    if (!file) return;
+                    setMessage("");
                     setUploads((current) => ({
                       ...current,
-                      [source.key]: event.target.files?.[0],
-                    }))
-                  }
+                      [source.key]: file,
+                    }));
+                  }}
                   type="file"
                 />
                 <div className="flex items-center gap-3">
@@ -12055,11 +12066,21 @@ export default function Home() {
                   <div>
                     <p className="text-sm font-semibold">{source.title}</p>
                     <p className="text-xs text-slate-500">
-                      {imports[source.key]?.fileName ||
-                        uploads[source.key]?.name ||
+                      {uploads[source.key]?.name ||
+                        imports[source.key]?.fileName ||
                         source.hint}
                     </p>
-                    {imports[source.key] ? (
+                    {uploads[source.key] ? (
+                      <p className="mt-1 text-[11px] font-medium text-amber-800">
+                        Novo arquivo, modificado em{" "}
+                        {formatDateTime(
+                          new Date(
+                            uploads[source.key]!.lastModified || Date.now(),
+                          ).toISOString(),
+                        )}
+                        . Falta clicar em “Validar e importar”.
+                      </p>
+                    ) : imports[source.key] ? (
                       <p className="mt-1 text-[11px] text-slate-500">
                         Modificado:{" "}
                         {formatDateTime(imports[source.key]?.fileModifiedAt)}
@@ -12067,11 +12088,16 @@ export default function Home() {
                     ) : null}
                   </div>
                 </div>
-                <span className="text-xs font-semibold text-emerald-700">
-                  {imports[source.key]
-                    ? "Importado"
-                    : uploads[source.key]
-                      ? "Selecionado"
+                <span
+                  className={cn(
+                    "text-xs font-semibold",
+                    uploads[source.key] ? "text-amber-800" : "text-emerald-700",
+                  )}
+                >
+                  {uploads[source.key]
+                    ? "Selecionado"
+                    : imports[source.key]
+                      ? "Importado · trocar"
                       : "Selecionar"}
                 </span>
               </label>
@@ -12090,6 +12116,9 @@ export default function Home() {
             <p className="text-xs text-slate-600">
               {persistenceError ||
                 message ||
+                (Object.values(uploads).some(Boolean)
+                  ? `${Object.values(uploads).filter(Boolean).length} arquivo(s) selecionado(s). Clique em “Validar e importar” para enviar à base central.`
+                  : null) ||
                 (storageReady
                   ? "Cada fonte importada alimenta os visuais e fica salva na base central."
                   : "Recuperando dados salvos na base central...")}
@@ -12101,7 +12130,11 @@ export default function Home() {
               type="button"
             >
               <Upload className="mr-2 inline h-4 w-4" />
-              {importing ? "Importando..." : "Validar e importar"}
+              {importing
+                ? importProgress || "Importando..."
+                : Object.values(uploads).some(Boolean)
+                  ? `Validar e importar (${Object.values(uploads).filter(Boolean).length})`
+                  : "Validar e importar"}
             </button>
           </div>
           {Object.keys(imports).length ? (
