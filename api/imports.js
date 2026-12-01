@@ -4,7 +4,8 @@
 // POST /api/imports?name=<arquivo>&modified=<data ISO opcional>
 // Authorization: Bearer <IMPORT_TOKEN>
 // Corpo: o conteúdo binário do arquivo .xlsx.
-// Planejamento de manejo e base de talhões seguem para ./_manejo.js e ./_plot-base.js.
+// Planejamento de manejo, base de talhões e planilhas de planejamento seguem para
+// ./_manejo.js, ./_plot-base.js e ./_planning-docs.js.
 import { createHash, randomBytes } from "node:crypto";
 import * as XLSX from "xlsx";
 import { readSection, writeSection } from "./_core.js";
@@ -12,6 +13,7 @@ import { recordEvent, sourcePaused, tokenAuthorized } from "./_automations.js";
 import { importWarnings, parseImportWorkbook, sourceFromFileName } from "./_generated/import-parse.mjs";
 import { isManejoRequest, manejoHandler } from "./_manejo.js";
 import { isPlotBaseRequest, plotBaseHandler } from "./_plot-base.js";
+import { isPlanningDocRequest, planningDocHandler } from "./_planning-docs.js";
 
 const maxBytes = 4_400_000;
 const actor = "Importação automática";
@@ -56,6 +58,7 @@ export default async function handler(request, response) {
   const route = new URL(request.url || "/", "http://localhost");
   if (isManejoRequest(request, route)) return manejoHandler(request, response, route);
   if (isPlotBaseRequest(route)) return plotBaseHandler(request, response, route);
+  if (isPlanningDocRequest(route)) return planningDocHandler(request, response, route);
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
     return response.status(405).json({ error: "Método não permitido." });

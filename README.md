@@ -34,6 +34,7 @@
 - [Fontes de dados e importação](#fontes-de-dados-e-importação)
 - [Planejamento de manejo](#planejamento-de-manejo)
 - [Talhões e variedades](#talhões-e-variedades)
+- [Preparo de solo, corretivos, adubação e produtos aéreos](#preparo-de-solo-corretivos-adubação-e-produtos-aéreos)
 - [Motor de conciliação](#motor-de-conciliação)
 - [Visões operacionais](#visões-operacionais)
 - [Logística de carregamento](#logística-de-carregamento)
@@ -268,7 +269,7 @@ Tela **Planejamento de manejo** (menu Planejamento): o desenho a ser seguido por
 - **Filtro por tecnologia e variedade:** mostra só os manejos que cobrem talhões com a tecnologia/variedade escolhida (pela base de talhões, na cultura de cada manejo); o detalhe passa a mostrar área, volume, núcleos e talhões só da seleção, e a grade do herbicida já abre filtrada. Em **Filtros avançados**: núcleo, fazenda, talhão, sistema, manejo da soja, cultura/variedade/tecnologia da safra anterior e produto (manejos que usam). A lista "Ver talhões" de cada manejo tem filtros por núcleo, fazenda, talhão, tecnologia e variedade.
 - **Cobertura dos manejos:** para a cultura (e a família) escolhida, mostra quantos talhões da base nenhum manejo cobre, com a lista por variedade/tecnologia, e as famílias de manejo que faltam na cultura (ex.: milho sem herbicida). `coverageGaps` em `lib/manejo-coverage.ts`.
 - **Vários manejos de uma vez:** Ctrl+clique (⌘ no Mac) na lista abre mais de um manejo, um abaixo do outro.
-- **Histórico de alterações do planejamento:** botão nas telas Planejamento de manejo e Talhões e variedades. Lista, por dia, o que mudou (dose, produto, aplicação/DAE, abrangência, opções e escolhas do posicionamento, campos dos talhões, catálogo), quem alterou (nome e login do usuário; rotinas automáticas aparecem como ajuste automático) e a hora; filtros por origem, pessoa e texto. É montado comparando cada versão salva com a anterior (`lib/planning-log.ts`), então inclui o que foi feito antes dele existir.
+- **Histórico de alterações do planejamento:** botão nas telas Planejamento de manejo, Talhões e variedades, Preparo de solo, Corretivos de solo, Adubação e Produtos aéreos. Lista, por dia, o que mudou (dose, produto, aplicação/DAE, abrangência, opções e escolhas do posicionamento, campos dos talhões, catálogo), quem alterou (nome e login do usuário; rotinas automáticas aparecem como ajuste automático) e a hora; filtros por origem, pessoa e texto. É montado comparando cada versão salva com a anterior (`lib/planning-log.ts`), então inclui o que foi feito antes dele existir.
 - Nas grades de manejo, Total/ha, Nº de aplicações e Volume vêm logo depois do produto (também na exportação); todo manejo tem a opção Expandir (tela cheia).
 - **Exportação para Excel:** um manejo, a cultura ou tudo. Cada manejo vira uma aba no formato das planilhas (produtos × aplicações, total/ha, nº de aplicações e volume), mais as abas `Lista` (uma linha por produto × aplicação) e `Talhões`.
 - **Abrangência ligada à base de talhões:** cada manejo tem uma regra que escolhe os talhões na tela Talhões e variedades: pelo *manejo da soja* do talhão (Padrão, Regenerativo, Aphelenchoides; um talhão pode ter dois), pela *tecnologia* (TEC2 da soja ou TEC3 da safrinha), pela *variedade* (aceita o nome BJ do catálogo), por *toda a cultura* (na safrinha, pelo sistema do talhão) ou por *lista de talhões*. Talhões, área e volume vêm sempre da base; sem acesso à base, a tela usa os talhões gravados no manejo. Na lista de talhões, um talhão sem letra (AV-18) inclui as divisões criadas depois na base (AV-18B…), salvo se outro manejo da mesma família listar a divisão; talhão que sumiu da base é sinalizado. No posicionamento, talhão novo ou dividido entra pela regra com o próprio contexto. Regras em `lib/manejo-coverage.ts`.
@@ -289,6 +290,20 @@ Tela **Talhões e variedades** (menu Planejamento): a base que orienta o planeja
 - Ao escolher a variedade de um talhão, tecnologia, STS e sementes por metro (ou população, na safrinha) são preenchidos pelo catálogo.
 - **Resumos** por variedade e tecnologia (soja e safrinha), sistema e núcleo. **Exportação para Excel** com as abas Talhões (colunas da planilha original), Variedades e os resumos.
 - Carga inicial a partir da planilha "GERAL - Base planejamento variedades" (abas PLANEJAMENTO e PREMISSA). Regras em `lib/plot-base.ts`; API em `/api/imports?kind=talhoes`; tabelas `agronexus_plot_bases` e `agronexus_plot_base_versions` (conteúdo comprimido).
+
+## Preparo de solo, corretivos, adubação e produtos aéreos
+
+Quatro telas do menu Planejamento, editadas na aplicação como documentos com versões, log de alterações e exportação para Excel. As planilhas da safra serviram só de carga inicial.
+
+> **Em teste na produção:** liberadas só para os usuários de `previewAccess.planejamento` em `lib/feature-access.mjs`.
+
+- **Preparo de solo:** grade talhão × atividade (Triton, grades, escarificador, subsolador, niveladora, correntão, calcário, distribuição química, rolos, gesso), em hectares; célula acima da área do talhão fica marcada. Totais em hectares e % da área.
+- **Corretivos de solo:** dose (kg/ha) de calcário, gesso… por talhão; volume = dose × área do talhão.
+- **Adubação:** dose (kg/ha) de cada adubo por talhão e ciclo (safra e safrinha, cabeçalhos verde e amarelo); o mesmo material pode aparecer em mais de uma aplicação (ex.: Sulfato, Sulfato (2ª)). Mostra os nutrientes aplicados por hectare (N, P, K, Ca, S, B) pelas garantias de cada material, editáveis na aba Produtos.
+- As três grades listam **todos os talhões da base de Talhões e variedades** (núcleo, fazenda, área e sistema vêm da base): talhão novo ou divisão nova começa vazio, e valores de talhão que saiu da base são sinalizados para correção. Filtros por núcleo, fazenda, sistema, ciclo e busca; botão ⇣ no cabeçalho preenche ou limpa a coluna nos talhões filtrados ("área" usa a área de cada talhão no preparo); resumo por fazenda ou núcleo; colunas (atividades/produtos) podem ser incluídas, renomeadas, reordenadas e excluídas.
+- **Produtos aéreos:** catálogo de produtos liberados (ou não) para aplicação aérea por cultura (soja, milho, algodão, arroz), com classe, formulação, volume de calda (L/ha) e observações. Agrupado por **ingrediente ativo** (mesma combinação de ativos, em qualquer ordem e grafia), mostrando se algum produto do grupo é liberado para a cultura e a faixa de calda, para achar alternativas.
+- Carga inicial: "PREPARO DE SOLO 2026" (abas por núcleo; códigos antigos OF-nn e SG-nn mapeados para PI-nn e SB-nn da base), "Recomendação corretivos solo" (aba RESUMO), "ADUBAÇÃO GERAL" (PLANEJAMENTO e PREMISSA) e "PRODUTOS AEREOS" (ingrediente ativo pela aba "Princípio Ativo" da adubação). Regras em `lib/planning-sheets.ts`; API em `/api/imports?kind=planejamento&doc=preparo|corretivos|adubacao|aereos`; tabelas `agronexus_planning_docs` e `agronexus_planning_doc_versions` (conteúdo comprimido).
+- **Ainda não incluído (fase 2):** compras, estoque de passagem, embarques e movimentações de corretivos e adubos.
 
 ## Motor de conciliação
 

@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 
 // Log de alterações do planejamento (manejos e base de talhões): o que mudou, quem e quando.
-type Entry = { source: "manejo" | "talhoes"; id: string; at: string; by: string; login?: string; target: string; revision: number; kind: string; changes: string[] };
+type Source = "manejo" | "talhoes" | "planejamento";
+type Entry = { source: Source; id: string; at: string; by: string; login?: string; target: string; revision: number; kind: string; changes: string[] };
 
 const dayFormat = new Intl.DateTimeFormat("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
 const timeFormat = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -12,16 +13,16 @@ const dayKey = (at: string) => {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? at.slice(0, 10) : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
-const sourceLabels = { manejo: "Planejamento de manejo", talhoes: "Talhões e variedades" };
+const sourceLabels: Record<Source, string> = { manejo: "Planejamento de manejo", talhoes: "Talhões e variedades", planejamento: "Solo, adubação e aéreos" };
 const kindTone: Record<string, string> = { criado: "bg-emerald-100 text-emerald-900", alterado: "bg-sky-100 text-sky-900", excluído: "bg-rose-100 text-rose-900" };
 
-async function load(kind: "manejo" | "talhoes") {
+async function load(kind: Source) {
   const response = await fetch(`/api/imports?kind=${kind}&log=1`, { credentials: "include" });
   if (!response.ok) return [] as Entry[];
   return ((await response.json()) as { entries?: Entry[] }).entries || [];
 }
 
-export function PlanningLog({ initialSource = "", onClose }: { initialSource?: "" | "manejo" | "talhoes"; onClose: () => void }) {
+export function PlanningLog({ initialSource = "", onClose }: { initialSource?: "" | Source; onClose: () => void }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
   const [source, setSource] = useState<string>(initialSource);
@@ -31,8 +32,8 @@ export function PlanningLog({ initialSource = "", onClose }: { initialSource?: "
 
   useEffect(() => {
     let alive = true;
-    Promise.all([load("manejo"), load("talhoes")])
-      .then(([manejo, talhoes]) => alive && setEntries([...manejo, ...talhoes].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())))
+    Promise.all([load("manejo"), load("talhoes"), load("planejamento")])
+      .then(([manejo, talhoes, planejamento]) => alive && setEntries([...manejo, ...talhoes, ...planejamento].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())))
       .catch(() => alive && setError("Não foi possível carregar o histórico."));
     return () => {
       alive = false;
@@ -53,7 +54,7 @@ export function PlanningLog({ initialSource = "", onClose }: { initialSource?: "
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold">Histórico de alterações do planejamento</h3>
-          <p className="text-xs text-slate-500">O que mudou, quem alterou e quando — manejos e base de talhões. Cada linha compara a versão salva com a anterior.</p>
+          <p className="text-xs text-slate-500">O que mudou, quem alterou e quando — manejos, base de talhões, preparo de solo, corretivos, adubação e produtos aéreos. Cada linha compara a versão salva com a anterior.</p>
         </div>
         <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={onClose} type="button">Fechar histórico</button>
       </div>
@@ -63,6 +64,7 @@ export function PlanningLog({ initialSource = "", onClose }: { initialSource?: "
             <option value="">Todas</option>
             <option value="manejo">{sourceLabels.manejo}</option>
             <option value="talhoes">{sourceLabels.talhoes}</option>
+            <option value="planejamento">{sourceLabels.planejamento}</option>
           </select>
         </label>
         <label className="grid gap-1 text-xs font-semibold">Quem alterou

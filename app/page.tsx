@@ -78,6 +78,9 @@ import { EmailRoutines } from "@/components/email-routines";
 import { Automations } from "@/components/automations";
 import { ManejoDesignView } from "@/components/manejo-design";
 import { PlotBaseView } from "@/components/plot-base";
+import { PlotPlanView } from "@/components/plot-plan";
+import { AerialProductsView } from "@/components/aerial-products";
+import type { PlotModule } from "@/lib/planning-sheets";
 import { canSeePreview } from "@/lib/feature-access.mjs";
 import { importWarnings } from "@/lib/import-parse";
 import {
@@ -122,6 +125,9 @@ import {
   Download,
   FileUp,
   LandPlot,
+  Tractor,
+  Plane,
+  FlaskConical,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -1253,6 +1259,10 @@ const nav = [
   ["Execução", PackageSearch],
   ["Planejamento de manejo", Layers],
   ["Talhões e variedades", LandPlot],
+  ["Preparo de solo", Tractor],
+  ["Corretivos de solo", FlaskConical],
+  ["Adubação", Sprout],
+  ["Produtos aéreos", Plane],
   ["Importações", FileUp],
   ["Logística", Truck],
   ["Transferências", ArrowLeftRight],
@@ -1263,7 +1273,9 @@ const nav = [
   ["Configurações", Settings],
 ] as const;
 // Seção de cada tela no menu lateral.
-const planningViews = new Set<string>(["Planejamento de manejo", "Talhões e variedades"]);
+// Telas de planilhas de planejamento (preparo, corretivos, adubação, aéreos), em teste.
+const planningDocViews: Record<string, PlotModule | "aereos"> = { "Preparo de solo": "preparo", "Corretivos de solo": "corretivos", "Adubação": "adubacao", "Produtos aéreos": "aereos" };
+const planningViews = new Set<string>(["Planejamento de manejo", "Talhões e variedades", ...Object.keys(planningDocViews)]);
 const analysisViews = new Set<string>(["Visão geral", "Calendarização", "Acompanhamento", "Execução"]);
 function navSection(label: string) {
   return analysisViews.has(label) ? "ANÁLISE" : planningViews.has(label) ? "PLANEJAMENTO" : "GESTÃO";
@@ -3844,9 +3856,10 @@ export default function Home() {
   // Planejamento de manejo em teste: só aparece para os usuários liberados.
   const canSeeManejo = canSeePreview("manejo", currentUser);
   const canSeeVarieties = canSeePreview("variedades", currentUser);
+  const canSeePlanningDocs = canSeePreview("planejamento", currentUser);
   const visibleNav = useMemo(
-    () => nav.filter(([label]) => (label !== "Planejamento de manejo" || canSeeManejo) && (label !== "Talhões e variedades" || canSeeVarieties)),
-    [canSeeManejo, canSeeVarieties],
+    () => nav.filter(([label]) => (label !== "Planejamento de manejo" || canSeeManejo) && (label !== "Talhões e variedades" || canSeeVarieties) && (!planningDocViews[label] || canSeePlanningDocs)),
+    [canSeeManejo, canSeeVarieties, canSeePlanningDocs],
   );
   const operatorNucleus = isOperator
     ? currentUser?.nucleus?.trim() || "__NUCLEO_NAO_DEFINIDO__"
@@ -17577,6 +17590,18 @@ export default function Home() {
       <PlotBaseView isAdmin={currentUser?.role === "admin"} />
     ) : (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
+    );
+  }
+
+  // Preparo de solo, corretivos, adubação e produtos aéreos: planilhas editadas na aplicação.
+  const planningDoc = planningDocViews[active];
+  if (planningDoc) {
+    content = !canSeePlanningDocs ? (
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
+    ) : planningDoc === "aereos" ? (
+      <AerialProductsView isAdmin={currentUser?.role === "admin"} />
+    ) : (
+      <PlotPlanView isAdmin={currentUser?.role === "admin"} key={planningDoc} module={planningDoc} />
     );
   }
 
