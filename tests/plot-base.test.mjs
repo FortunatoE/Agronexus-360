@@ -74,3 +74,16 @@ test("lista de talhões segue as divisões da base", async () => {
   assert.deepEqual(codes([{ plot: "AV-18" }], new Set(["AV-18B"])), ["AV-18:86"], "divisão listada em outro manejo fica lá");
   assert.deepEqual(codes([{ plot: "AV-18B" }]), ["AV-18B:168"], "divisão listada sozinha não puxa o original");
 });
+
+test("cobertura: talhões e variedades sem manejo em cada família", async () => {
+  const { coverageGaps } = await import("../api/_generated/manejo-coverage.mjs");
+  const base = normalizeBase({ plots: [plot({ plot: "T-01", area: 100, soy: "VAR 1" }), plot({ plot: "T-02", area: 50, soy: "VAR 2", soyTech: "IPRO" }), plot({ plot: "T-03", area: 30, soy: "VAR 2", soyTech: "IPRO" })] });
+  const designs = [
+    { culture: "Soja", family: "Fungicida", plots: [{ plot: "T-01" }] },
+    { culture: "Soja", family: "Manejo", plots: [{ plot: "T-01" }, { plot: "T-02" }, { plot: "T-03" }] },
+  ];
+  const gaps = Object.fromEntries(coverageGaps(designs, base, "Soja").map((gap) => [gap.family, gap]));
+  assert.deepEqual(gaps.Fungicida.byVariety, [{ variety: "VAR 2", tech: "IPRO", plots: ["T-02", "T-03"], area: 80 }]);
+  assert.deepEqual([gaps.Fungicida.covered.plots, gaps.Fungicida.total.plots], [1, 3]);
+  assert.equal(gaps.Manejo.missing.length, 0);
+});

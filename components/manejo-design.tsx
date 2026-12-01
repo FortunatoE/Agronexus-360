@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { designArea, hectareDose, productVolume, type ManejoApplication, type ManejoDesign, type ManejoPlot, type ManejoProduct } from "@/lib/manejo-parse";
 import { designGrid, designPlotRows, designRows, sheetName, type StoredDesign } from "@/lib/manejo-model";
-import { coverageModes, coverageOptions, describeCoverage, normalizeCoverage, resolveCoverage, type Coverage, type ResolvedCoverage } from "@/lib/manejo-coverage";
+import { coverageGaps, coverageModes, coverageOptions, describeCoverage, normalizeCoverage, resolveCoverage, type Coverage, type CoverageGap, type ResolvedCoverage } from "@/lib/manejo-coverage";
 import type { BasePlot, PlotBase } from "@/lib/plot-base";
 import { positioningSheet, type Positioning } from "@/lib/herbicide-positioning";
 import { HerbicidePositioning } from "@/components/herbicide-positioning";
@@ -177,6 +177,12 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const focus: PlanFocus | null = activePlotFilters.length ? { match: (plot, base) => plotMatches(plot, base ?? (plot ? baseOf(plot) : undefined)), label: activePlotFilters.map((field) => planFilters[field.key]).join(" · ") } : null;
   const setPlanFilter = (key: PlanFilterKey | "product", value: string) => { setPlanFilters({ ...planFilters, [key]: value }); setSelectedIds([]); };
   const advancedCount = planFilterFields.filter((field) => !field.basic && planFilters[field.key]).length + (planFilters.product ? 1 : 0);
+  // Cobertura: talhões da cultura que nenhum manejo da família cobre, e famílias que faltam na cultura.
+  const gaps = plotBase ? coverageGaps(sorted, plotBase, activeCulture).filter((gap) => activeGroup === "Todos" || gap.family === activeGroup) : [];
+  const familiesHere = new Set(inCulture.map((design) => design.family));
+  const missingFamilies = activeGroup === "Todos" && plotBase && activeCulture !== "Várias culturas"
+    ? [...new Set(sorted.filter((design) => design.culture !== "Várias culturas").map((design) => design.family))].filter((family) => !familiesHere.has(family)).sort((a, b) => orderOf(familyOrder, a) - orderOf(familyOrder, b))
+    : [];
   const chosen = selectedIds.map((id) => visible.find((design) => design.id === id)).filter((design): design is StoredDesign => Boolean(design));
   const selectedList = chosen.length ? chosen : visible.slice(0, 1);
   const families = [...new Set([...familyOrder, ...sorted.map((design) => design.family)])];
@@ -350,6 +356,8 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
               </div>
             ) : null}
           </div>
+
+          {gaps.length || missingFamilies.length ? <CoveragePanel culture={activeCulture} gaps={gaps} missingFamilies={missingFamilies} /> : null}
 
           <div className="grid gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
             <nav aria-label="Manejos" className="grid max-h-[760px] content-start gap-3 overflow-y-auto pr-1">
@@ -860,5 +868,64 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
         <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook([preview], `manejo-${slug(draft.culture)}-${slug(draft.name)}.xlsx`)} type="button">Exportar como está</button>
       </div>
     </form>
+  );
+}
+
+// Talhões e variedades da cultura que não estão em nenhum manejo de cada família (pela base de talhões).
+function CoveragePanel({ culture, gaps, missingFamilies }: { culture: string; gaps: CoverageGap[]; missingFamilies: string[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const withGaps = gaps.filter((gap) => gap.missing.length);
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Cobertura dos manejos">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Cobertura dos manejos · {culture}</h3>
+        <span className="text-xs text-slate-500">Talhões da cultura na base de Talhões e variedades que nenhum manejo da família cobre.</span>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {[...gaps].sort((a, b) => orderOf(familyOrder, a.family) - orderOf(familyOrder, b.family)).map((gap) => {
+          const missingArea = Math.round((gap.total.area - gap.covered.area) * 100) / 100;
+          const complete = !gap.missing.length;
+          return (
+            <button
+              aria-expanded={open === gap.family}
+              className={`rounded-xl border px-3 py-2 text-left text-xs ${complete ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-300 bg-amber-50 text-amber-950"} ${open === gap.family ? "ring-2 ring-amber-500" : ""}`}
+              disabled={complete}
+              key={gap.family}
+              onClick={() => setOpen(open === gap.family ? null : gap.family)}
+              type="button"
+            >
+              <strong className="block">{familyLabel(gap.family)}</strong>
+              {complete ? `Todos os ${gap.total.plots} talhões cobertos` : `${gap.missing.length} talhão(ões) sem manejo · ${whole.format(missingArea)} ha · ${gap.byVariety.length} variedade(s)`}
+            </button>
+          );
+        })}
+        {missingFamilies.map((family) => (
+          <span className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900" key={family}>
+            <strong className="block">{familyLabel(family)}</strong>
+            Nenhum manejo nesta cultura
+          </span>
+        ))}
+      </div>
+      {withGaps.filter((gap) => gap.family === open).map((gap) => (
+        <div className="mt-3 overflow-x-auto rounded-xl border border-amber-200" key={gap.family}>
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="bg-amber-50 text-xs uppercase text-amber-900">
+              <tr>{["Variedade", "Tecnologia", "Talhões sem manejo", "Área (ha)"].map((head) => <th className="px-3 py-2 font-semibold" key={head}>{head}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {gap.byVariety.map((item) => (
+                <tr key={`${item.variety}|${item.tech}`}>
+                  <td className="px-3 py-1.5 font-medium">{item.variety}</td>
+                  <td className="px-3 py-1.5">{item.tech}</td>
+                  <td className="px-3 py-1.5 text-xs text-slate-700">{item.plots.join(", ")}</td>
+                  <td className="px-3 py-1.5 tabular-nums">{whole.format(item.area)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="bg-amber-50/50 px-3 py-1.5 text-xs text-amber-900">Para cobrir: inclua a variedade ou a tecnologia na regra de um manejo de {familyLabel(gap.family).toLowerCase()} (Editar › Abrangência), crie um manejo novo, ou confira se o nome da variedade na base é o mesmo do manejo.</p>
+        </div>
+      ))}
+    </section>
   );
 }

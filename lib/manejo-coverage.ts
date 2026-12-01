@@ -109,3 +109,49 @@ export function describeCoverage(coverage: Coverage | undefined) {
   if (value.mode === "cultura") return value.crop === "soja" ? "Toda a soja" : `Toda a safrinha de ${value.values.join(", ").toLocaleLowerCase("pt-BR") || "—"}`;
   return "Lista de talhões";
 }
+
+// ---------- Talhões e variedades sem manejo ----------
+// Talhões da cultura na base (soja: com variedade de soja; safrinha: pelo sistema do talhão).
+export function culturePlots(base: PlotBase, culture: string) {
+  const key = plain(culture);
+  if (key.startsWith("ALGOD")) return base.plots.filter((plot) => /ALGOD/.test(plain(plot.system)) && hasCrop(plot, "safrinha"));
+  if (key.startsWith("MILHO")) return base.plots.filter((plot) => /MILHO/.test(plain(plot.system)) && !/MILHETO/.test(plain(plot.system)) && hasCrop(plot, "safrinha"));
+  return base.plots.filter((plot) => hasCrop(plot, "soja") && plain(plot.soy) !== "OUTROS");
+}
+
+export type CoverageGap = {
+  family: string;
+  total: { plots: number; area: number };
+  covered: { plots: number; area: number };
+  missing: BasePlot[];
+  byVariety: { variety: string; tech: string; plots: string[]; area: number }[];
+};
+
+// Para cada família de manejo da cultura: talhões da base que nenhum manejo da família cobre.
+export function coverageGaps(designs: { culture: string; family: string; plots: ManejoPlot[] }[], base: PlotBase, culture: string): CoverageGap[] {
+  const universe = culturePlots(base, culture);
+  const crop: CoverageCrop = /^(ALGOD|MILHO)/.test(plain(culture)) ? "safrinha" : "soja";
+  const families = [...new Set(designs.filter((design) => plain(design.culture) === plain(culture)).map((design) => design.family))];
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return families.map((family) => {
+    const covered = new Set(designs.filter((design) => plain(design.culture) === plain(culture) && design.family === family).flatMap((design) => design.plots.map((plot) => plain(plot.plot))));
+    const inside = universe.filter((plot) => covered.has(plain(plot.plot)));
+    const missing = universe.filter((plot) => !covered.has(plain(plot.plot)));
+    const groups = new Map<string, { variety: string; tech: string; plots: string[]; area: number }>();
+    for (const plot of missing) {
+      const variety = cropVariety(plot, crop) || "—";
+      const tech = cropTech(plot, crop) || "—";
+      const group = groups.get(`${variety}|${tech}`) || { variety, tech, plots: [], area: 0 };
+      group.plots.push(plot.plot);
+      group.area = round(group.area + plot.area);
+      groups.set(`${variety}|${tech}`, group);
+    }
+    return {
+      family,
+      total: { plots: universe.length, area: round(universe.reduce((sum, plot) => sum + plot.area, 0)) },
+      covered: { plots: inside.length, area: round(inside.reduce((sum, plot) => sum + plot.area, 0)) },
+      missing,
+      byVariety: [...groups.values()].sort((a, b) => b.area - a.area),
+    };
+  });
+}

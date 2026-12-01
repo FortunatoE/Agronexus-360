@@ -140,5 +140,49 @@ function describeCoverage(coverage) {
 	if (value.mode === "cultura") return value.crop === "soja" ? "Toda a soja" : `Toda a safrinha de ${value.values.join(", ").toLocaleLowerCase("pt-BR") || "—"}`;
 	return "Lista de talhões";
 }
+function culturePlots(base, culture) {
+	const key = plain(culture);
+	if (key.startsWith("ALGOD")) return base.plots.filter((plot) => /ALGOD/.test(plain(plot.system)) && hasCrop(plot, "safrinha"));
+	if (key.startsWith("MILHO")) return base.plots.filter((plot) => /MILHO/.test(plain(plot.system)) && !/MILHETO/.test(plain(plot.system)) && hasCrop(plot, "safrinha"));
+	return base.plots.filter((plot) => hasCrop(plot, "soja") && plain(plot.soy) !== "OUTROS");
+}
+function coverageGaps(designs, base, culture) {
+	const universe = culturePlots(base, culture);
+	const crop = /^(ALGOD|MILHO)/.test(plain(culture)) ? "safrinha" : "soja";
+	const families = [...new Set(designs.filter((design) => plain(design.culture) === plain(culture)).map((design) => design.family))];
+	const round = (value) => Math.round(value * 100) / 100;
+	return families.map((family) => {
+		const covered = new Set(designs.filter((design) => plain(design.culture) === plain(culture) && design.family === family).flatMap((design) => design.plots.map((plot) => plain(plot.plot))));
+		const inside = universe.filter((plot) => covered.has(plain(plot.plot)));
+		const missing = universe.filter((plot) => !covered.has(plain(plot.plot)));
+		const groups = /* @__PURE__ */ new Map();
+		for (const plot of missing) {
+			const variety = cropVariety(plot, crop) || "—";
+			const tech = cropTech(plot, crop) || "—";
+			const group = groups.get(`${variety}|${tech}`) || {
+				variety,
+				tech,
+				plots: [],
+				area: 0
+			};
+			group.plots.push(plot.plot);
+			group.area = round(group.area + plot.area);
+			groups.set(`${variety}|${tech}`, group);
+		}
+		return {
+			family,
+			total: {
+				plots: universe.length,
+				area: round(universe.reduce((sum, plot) => sum + plot.area, 0))
+			},
+			covered: {
+				plots: inside.length,
+				area: round(inside.reduce((sum, plot) => sum + plot.area, 0))
+			},
+			missing,
+			byVariety: [...groups.values()].sort((a, b) => b.area - a.area)
+		};
+	});
+}
 //#endregion
-export { coverageModes, coverageOptions, describeCoverage, normalizeCoverage, plotSoyManejos, resolveCoverage, soyManejos };
+export { coverageGaps, coverageModes, coverageOptions, culturePlots, describeCoverage, normalizeCoverage, plotSoyManejos, resolveCoverage, soyManejos };
