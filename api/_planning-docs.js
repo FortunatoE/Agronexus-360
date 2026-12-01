@@ -7,10 +7,11 @@
 //   GET &doc=<módulo>&history=1       → versões (sem o conteúdo)
 //   GET &doc=<módulo>&version=<n>     → conteúdo de uma versão (para restaurar)
 //   GET &log=1                        → log de alterações de todos os módulos
+//   GET &purchases=1                  → pedidos SAP de fertilizantes/corretivos e centro → núcleo (controle)
 //   POST { action: "save", doc, payload, baseRevision }
-import { currentUser, decodeSectionPayload, encodeSectionPayload, ensureSchema, sendError, sql } from "./_core.js";
+import { currentUser, decodeSectionPayload, encodeSectionPayload, ensureSchema, readWorkspaceValues, sendError, sql } from "./_core.js";
 import { canSeePreview } from "../lib/feature-access.mjs";
-import { PlanningDocValidationError, diffPlanningDoc, isPlanningModule, moduleInfo, normalizePlanningDoc } from "./_generated/planning-sheets.mjs";
+import { PlanningDocValidationError, diffPlanningDoc, isPlanningModule, moduleInfo, normalizePlanningDoc, purchaseLines } from "./_generated/planning-sheets.mjs";
 import { loginsByName } from "./_manejo.js";
 
 const previewMessage = "Esta tela de planejamento está em teste e ainda não foi liberada para o seu usuário.";
@@ -23,7 +24,22 @@ const moduleOf = (value) => {
   if (!isPlanningModule(value)) throw fail(400, "Planilha de planejamento desconhecida.");
   return value;
 };
-const sizeOf = (doc) => (doc.module === "aereos" ? doc.products.length : Object.keys(doc.values).length);
+const sizeOf = (doc) => (doc.module === "aereos" ? doc.products.length : doc.module === "controle" ? doc.stock.length + doc.movements.length : Object.keys(doc.values).length);
+const norm = (value) => String(value ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+// Pedidos de compra SAP (fertilizantes e corretivos da safra) e centro → núcleo,
+// lidos da base operacional para o controle de adubos e corretivos.
+async function purchaseData(season) {
+  const workspace = await readWorkspaceValues(["datasets", "bundle", "dimensionPremises", "imports"]);
+  const centers = { FNA1: "NC-NSA", FAV1: "NC-AGV", FBE1: "NC-BES", ...(workspace?.bundle?.centerToNucleus || {}) };
+  for (const item of workspace?.dimensionPremises || []) {
+    if (["CENTRO", "FAZENDA"].includes(norm(item.domain)) && item.key && item.value) centers[norm(item.key)] = item.value;
+  }
+  const valid = Object.fromEntries(Object.entries(centers).filter(([code, nucleus]) => /^[A-Z0-9]{4}$/.test(code) && String(nucleus).startsWith("NC-")).map(([code, nucleus]) => [code, String(nucleus).replace("NC-VER", "NC-AGV")]));
+  const rows = purchaseLines(workspace?.datasets?.pedidosCompra || [], season || "2026/2027");
+  const imported = workspace?.imports?.pedidosCompra;
+  return { rows, centers: valid, importedAt: imported?.importedAt || null, fileName: imported?.fileName || "" };
+}
 
 export async function ensurePlanningDocSchema() {
   await ensureSchema();
@@ -150,6 +166,7 @@ export async function planningDocHandler(request, response, url) {
     if (!canSeePreview("planejamento", user)) return sendError(response, 403, previewMessage);
     if (request.method === "GET") {
       if (url.searchParams.get("log")) return response.status(200).json({ entries: await changeLog() });
+      if (url.searchParams.get("purchases")) return response.status(200).json(await purchaseData(url.searchParams.get("season")));
       const module = url.searchParams.get("doc");
       if (url.searchParams.get("history")) return response.status(200).json({ versions: await versions(module) });
       if (url.searchParams.get("version")) return response.status(200).json({ doc: await version(module, url.searchParams.get("version")) });

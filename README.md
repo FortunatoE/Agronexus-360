@@ -293,7 +293,7 @@ Tela **Talhões e variedades** (menu Planejamento): a base que orienta o planeja
 
 ## Preparo de solo, corretivos, adubação e produtos aéreos
 
-Quatro telas do menu Planejamento, editadas na aplicação como documentos com versões, log de alterações e exportação para Excel. As planilhas da safra serviram só de carga inicial.
+Cinco telas do menu Planejamento, editadas na aplicação como documentos com versões, log de alterações e exportação para Excel. As planilhas da safra serviram só de carga inicial.
 
 > **Em teste na produção:** liberadas só para os usuários de `previewAccess.planejamento` em `lib/feature-access.mjs`.
 
@@ -303,7 +303,10 @@ Quatro telas do menu Planejamento, editadas na aplicação como documentos com v
 - As três grades listam **todos os talhões da base de Talhões e variedades** (núcleo, fazenda, área e sistema vêm da base): talhão novo ou divisão nova começa vazio, e valores de talhão que saiu da base são sinalizados para correção. Filtros por núcleo, fazenda, sistema, ciclo e busca; botão ⇣ no cabeçalho preenche ou limpa a coluna nos talhões filtrados ("área" usa a área de cada talhão no preparo); resumo por fazenda ou núcleo; colunas (atividades/produtos) podem ser incluídas, renomeadas, reordenadas e excluídas.
 - **Produtos aéreos:** catálogo de produtos liberados (ou não) para aplicação aérea por cultura (soja, milho, algodão, arroz), com classe, formulação, volume de calda (L/ha) e observações. Agrupado por **ingrediente ativo** (mesma combinação de ativos, em qualquer ordem e grafia), mostrando se algum produto do grupo é liberado para a cultura e a faixa de calda, para achar alternativas.
 - Carga inicial: "PREPARO DE SOLO 2026" (abas por núcleo; códigos antigos OF-nn e SG-nn mapeados para PI-nn e SB-nn da base), "Recomendação corretivos solo" (aba RESUMO), "ADUBAÇÃO GERAL" (PLANEJAMENTO e PREMISSA) e "PRODUTOS AEREOS" (ingrediente ativo pela aba "Princípio Ativo" da adubação). Regras em `lib/planning-sheets.ts`; API em `/api/imports?kind=planejamento&doc=preparo|corretivos|adubacao|aereos`; tabelas `agronexus_planning_docs` e `agronexus_planning_doc_versions` (conteúdo comprimido).
-- **Ainda não incluído (fase 2):** compras, estoque de passagem, embarques e movimentações de corretivos e adubos.
+- **Controle de adubos e corretivos** (tela própria): balanço por núcleo × material entre o **planejado** (Corretivos de solo + Adubação, dose × área da base de talhões, separado em safra e safrinha) e o que existe para cobri-lo: **estoque de passagem** e **movimentações entre núcleos** (lançados na tela, com versões) e **pedidos de compra do SAP** (relatório "Pedidos de compra" da tela Importações: fertilizantes e corretivos da safra, sem eliminados; comprado, entregue e saldo). Mostra disponível, falta/sobra, demanda para compra e % coberto, por material ou por núcleo. Os pedidos não trazem o ciclo, então o balanço é da safra inteira.
+  - **Data de corte:** pedidos emitidos antes dela já estão no estoque de passagem e não somam de novo. Pedidos podem ser tirados do controle um a um ou em lote (filtro por núcleo, material e data de emissão), por exemplo compras para a safra seguinte lançadas com a safra atual no SAP.
+  - **De-para:** nome do SAP/estoque → material planejado (ex.: "NP 03-30-0 +9S" → "03-30-00 9S") e centro → núcleo (completa o cadastro de dimensões). Avisos para centros sem núcleo e materiais comprados sem planejamento.
+  - Carga inicial das abas PASSAGEM e MOVIMENTAÇÕES da "ADUBAÇÃO GERAL" e dos centros da PREMISSA. Cálculo em `buildBalance` (`lib/planning-sheets.ts`); pedidos em `/api/imports?kind=planejamento&purchases=1`; documento `controle`.
 
 ## Motor de conciliação
 

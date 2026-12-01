@@ -80,6 +80,7 @@ import { ManejoDesignView } from "@/components/manejo-design";
 import { PlotBaseView } from "@/components/plot-base";
 import { PlotPlanView } from "@/components/plot-plan";
 import { AerialProductsView } from "@/components/aerial-products";
+import { InputControlView } from "@/components/input-control";
 import type { PlotModule } from "@/lib/planning-sheets";
 import { canSeePreview } from "@/lib/feature-access.mjs";
 import { importWarnings } from "@/lib/import-parse";
@@ -126,6 +127,7 @@ import {
   FileUp,
   LandPlot,
   Tractor,
+  Warehouse,
   Plane,
   FlaskConical,
   Layers,
@@ -1263,6 +1265,7 @@ const nav = [
   ["Corretivos de solo", FlaskConical],
   ["Adubação", Sprout],
   ["Produtos aéreos", Plane],
+  ["Controle de adubos e corretivos", Warehouse],
   ["Importações", FileUp],
   ["Logística", Truck],
   ["Transferências", ArrowLeftRight],
@@ -1274,7 +1277,7 @@ const nav = [
 ] as const;
 // Seção de cada tela no menu lateral.
 // Telas de planilhas de planejamento (preparo, corretivos, adubação, aéreos), em teste.
-const planningDocViews: Record<string, PlotModule | "aereos"> = { "Preparo de solo": "preparo", "Corretivos de solo": "corretivos", "Adubação": "adubacao", "Produtos aéreos": "aereos" };
+const planningDocViews: Record<string, PlotModule | "aereos" | "controle"> = { "Preparo de solo": "preparo", "Corretivos de solo": "corretivos", "Adubação": "adubacao", "Produtos aéreos": "aereos", "Controle de adubos e corretivos": "controle" };
 const planningViews = new Set<string>(["Planejamento de manejo", "Talhões e variedades", ...Object.keys(planningDocViews)]);
 const analysisViews = new Set<string>(["Visão geral", "Calendarização", "Acompanhamento", "Execução"]);
 function navSection(label: string) {
@@ -17674,6 +17677,8 @@ export default function Home() {
       <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
     ) : planningDoc === "aereos" ? (
       <AerialProductsView isAdmin={currentUser?.role === "admin"} />
+    ) : planningDoc === "controle" ? (
+      <InputControlView isAdmin={currentUser?.role === "admin"} />
     ) : (
       <PlotPlanView isAdmin={currentUser?.role === "admin"} key={planningDoc} module={planningDoc} />
     );

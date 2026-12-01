@@ -3,6 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildBalance,
+  normalizeControl,
+  purchaseLines,
   diffPlanningDoc,
   findAerial,
   groupByActive,
@@ -99,4 +102,58 @@ test("log descreve itens, valores e produtos alterados", () => {
   const a = normalizeCatalog({ products: [{ name: "P1", cultures: { SOJA: "SIM" }, calda: "20 a 40" }, { name: "P2" }] });
   const b = normalizeCatalog({ products: [{ name: "P1", cultures: { SOJA: "NÃO" }, calda: "30 a 40" }, { name: "P3" }] });
   assert.deepEqual(diffPlanningDoc(a, b), ["P1: soja não liberado; calda 20 a 40 → 30 a 40 L/ha", "Produto incluído: P3", "Produto excluído: P2"]);
+});
+
+test("pedidos SAP: só fertilizantes e corretivos da safra, sem eliminados, números pt-BR e tonelada em kg", () => {
+  const row = (changes) => ({ "Safra": "2026/2027", "Eliminado?": "", "Doc.compra": "1", "Item": "10", "Centro": "c01", "Descrição Material": "PRODUTO X", "UMP": "KG", "Qtd.pedido": "700.000", "Qtde. Forn": "1.500,5", "Saldo Forn": "698.499,5", "   Grp.merc.": "   FERTILIZANTES", ...changes });
+  const lines = purchaseLines([
+    row(),
+    row({ "   Grp.merc.": "DEFENSIVOS" }),
+    row({ "Safra": "2025/2026" }),
+    row({ "Eliminado?": "L" }),
+    row({ "UMP": "TO", "Qtd.pedido": "12", "Qtde. Forn": "0", "Saldo Forn": "12", "   Grp.merc.": "CORRETIVOS" }),
+  ], "2026/2027");
+  assert.equal(lines.length, 2);
+  assert.deepEqual([lines[0].center, lines[0].quantity, lines[0].delivered, lines[0].balance], ["C01", 700000, 1500.5, 698499.5]);
+  assert.equal(lines[1].quantity, 12000, "tonelada vira kg");
+});
+
+test("balanço por núcleo × material: planejado, passagem, movimentações, pedidos e de-para", () => {
+  const corretivos = normalizePlanningDoc("corretivos", { items: [{ id: "cal", label: "Calcário", material: "CALCÁRIO X" }], values: { "T-01": { cal: 2000 }, "U-01": { cal: 1000 } } });
+  const adubacao = normalizePlanningDoc("adubacao", { items: [{ id: "k1", label: "K", material: "PRODUTO K", group: "Safra" }, { id: "k2", label: "K", material: "PRODUTO K", group: "Safrinha" }], values: { "T-01": { k1: 100, k2: 50 } } });
+  const control = normalizeControl({
+    materials: { "Produto K Granel": "PRODUTO K" },
+    centers: { C02: "NC-B" },
+    stock: [{ nucleus: "nc-a", material: "CALCARIO X", cycle: "SOJA", quantity: 50000 }, { nucleus: "NC-A", material: "", quantity: 5 }],
+    movements: [{ date: "04.09.2026", material: "Calcário X", from: "NC-A", to: "NC-B", quantity: 20000 }],
+  });
+  assert.equal(control.stock.length, 1, "linha sem material sai");
+  assert.equal(control.movements[0].date, "2026-09-04");
+  const purchases = [
+    { doc: "1", item: "10", date: "", center: "C01", supplier: "", material: "CALCARIO X", quantity: 100000, delivered: 40000, balance: 60000, unit: "KG", status: "" },
+    { doc: "2", item: "10", date: "", center: "C02", supplier: "", material: "CALCARIO X", quantity: 30000, delivered: 0, balance: 30000, unit: "KG", status: "" },
+    { doc: "3", item: "10", date: "", center: "C01", supplier: "", material: "PRODUTO K GRANEL", quantity: 10000, delivered: 0, balance: 10000, unit: "KG", status: "" },
+    { doc: "4", item: "10", date: "", center: "C09", supplier: "", material: "CALCARIO X", quantity: 5000, delivered: 0, balance: 5000, unit: "KG", status: "" },
+    { doc: "5", item: "10", date: "", center: "C01", supplier: "", material: "OUTRO ADUBO", quantity: 7000, delivered: 0, balance: 7000, unit: "KG", status: "" },
+  ];
+  const result = buildBalance({ corretivos, adubacao, plots, control, purchases, centers: { C01: "NC-A" } });
+  const find = (nucleus, material) => result.rows.find((row) => row.nucleus === nucleus && row.material === material);
+  const calA = find("NC-A", "CALCÁRIO X");
+  assert.deepEqual([calA.planned, calA.stock, calA.moveOut, calA.ordered, calA.delivered, calA.toDeliver, calA.available, calA.gap, calA.demand, calA.coverage], [200000, 50000, 20000, 100000, 40000, 60000, 130000, 70000, 70000, 65]);
+  const calB = find("NC-B", "CALCÁRIO X");
+  assert.deepEqual([calB.planned, calB.moveIn, calB.ordered, calB.gap, calB.demand], [200000, 20000, 30000, 150000, 150000]);
+  const k = find("NC-A", "PRODUTO K");
+  assert.deepEqual([k.kind, k.planned, k.plannedSafra, k.plannedSafrinha, k.ordered, k.gap], ["Adubação", 15000, 10000, 5000, 10000, 5000], "de-para junta o nome do SAP ao material planejado");
+  assert.equal(find("NC-A", "OUTRO ADUBO").kind, "Sem planejamento");
+  assert.deepEqual(result.unlinkedCenters, [{ center: "C09", quantity: 5000 }]);
+  assert.deepEqual(result.unplannedMaterials.map((item) => item.material), ["OUTRO ADUBO"]);
+  assert.deepEqual(result.plannedMaterials, ["CALCÁRIO X", "PRODUTO K"]);
+  // Data de corte: pedido antigo já virou passagem; pedido excluído sai do balanço.
+  const dated = purchases.map((line, index) => ({ ...line, date: index === 0 ? "2025-11-06" : "2026-05-25" }));
+  const cut = buildBalance({ corretivos, adubacao, plots, control: normalizeControl({ ...control, purchasesFrom: "01/01/2026", excluded: ["2/10"] }), purchases: dated, centers: { C01: "NC-A" } });
+  assert.deepEqual(cut.skipped, { beforeCutoff: 1, excluded: 1 });
+  assert.equal(cut.rows.find((row) => row.nucleus === "NC-A" && row.material === "CALCÁRIO X").ordered, 0);
+  assert.equal(cut.rows.find((row) => row.nucleus === "NC-B" && row.material === "CALCÁRIO X").ordered, 0);
+  const after = normalizeControl({ ...control, stock: [{ ...control.stock[0], quantity: 60000 }], materials: {} });
+  assert.deepEqual(diffPlanningDoc(control, after), ["Passagem alterada: NC-A · CALCARIO X (Safra) 50000 kg → NC-A · CALCARIO X (Safra) 60000 kg", "De-para removido: PRODUTO K GRANEL"]);
 });

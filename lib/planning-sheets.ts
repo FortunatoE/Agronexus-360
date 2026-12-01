@@ -7,15 +7,16 @@
 // variedades pelo código do talhão. Usado pela tela e pelo servidor.
 
 export type PlotModule = "preparo" | "corretivos" | "adubacao";
-export type PlanningModule = PlotModule | "aereos";
-export const planningModules: PlanningModule[] = ["preparo", "corretivos", "adubacao", "aereos"];
+export type PlanningModule = PlotModule | "aereos" | "controle";
+export const planningModules: PlanningModule[] = ["preparo", "corretivos", "adubacao", "aereos", "controle"];
 export const plotModules: PlotModule[] = ["preparo", "corretivos", "adubacao"];
 
-export const moduleInfo: Record<PlanningModule, { title: string; mode: "area" | "dose" | "catalog"; itemName: string; groups: string[] }> = {
+export const moduleInfo: Record<PlanningModule, { title: string; mode: "area" | "dose" | "catalog" | "control"; itemName: string; groups: string[] }> = {
   preparo: { title: "Preparo de solo", mode: "area", itemName: "atividade", groups: [] },
   corretivos: { title: "Corretivos de solo", mode: "dose", itemName: "produto", groups: [] },
   adubacao: { title: "Adubação", mode: "dose", itemName: "produto", groups: ["Safra", "Safrinha"] },
   aereos: { title: "Produtos aéreos", mode: "catalog", itemName: "produto", groups: [] },
+  controle: { title: "Controle de adubos e corretivos", mode: "control", itemName: "lançamento", groups: ["Safra", "Safrinha"] },
 };
 
 export const nutrientKeys = ["N", "P", "K", "Ca", "S", "B"] as const;
@@ -49,7 +50,25 @@ export type AerialProduct = {
   notes: string;
 };
 export type AerialCatalog = { module: "aereos"; products: AerialProduct[] };
-export type PlanningDoc = PlotPlan | AerialCatalog;
+// Controle de adubos e corretivos: o que já existe para cobrir o planejado.
+// Compras vêm dos pedidos SAP importados; passagem e movimentações são lançadas aqui.
+export type StockRow = { id: string; nucleus: string; material: string; cycle: string; quantity: number; note: string };
+export type MoveRow = { id: string; date: string; material: string; document: string; from: string; to: string; quantity: number; cycle: string; note: string };
+export type ControlDoc = {
+  module: "controle";
+  season: string;
+  // nome do material (SAP ou estoque, sem acento) → material do planejamento
+  materials: Record<string, string>;
+  // centro SAP → núcleo (complementa o cadastro de dimensões)
+  centers: Record<string, string>;
+  stock: StockRow[];
+  movements: MoveRow[];
+  // pedidos emitidos antes desta data já estão no estoque de passagem (não somam de novo)
+  purchasesFrom: string;
+  // pedidos tirados do controle ("pedido/item"), ex.: compra para a safra seguinte
+  excluded: string[];
+};
+export type PlanningDoc = PlotPlan | AerialCatalog | ControlDoc;
 export type StoredDoc<T extends PlanningDoc = PlanningDoc> = T & { revision: number; updatedBy: string; updatedAt: string };
 
 export class PlanningDocValidationError extends Error {
@@ -174,6 +193,7 @@ export function normalizeCatalog(input: unknown): AerialCatalog {
 }
 
 export function normalizePlanningDoc(module: PlanningModule, input: unknown): PlanningDoc {
+  if (module === "controle") return normalizeControl(input);
   return module === "aereos" ? normalizeCatalog(input) : normalizePlotPlan(module, input);
 }
 
@@ -328,6 +348,7 @@ const fmt = (n: number) => String(Math.round(n * 100) / 100).replace(".", ",");
 const nutrientList = (table?: Nutrients) => nutrientKeys.map((key) => table?.[key] || 0).join("|");
 
 export function diffPlanningDoc(before: PlanningDoc | null, after: PlanningDoc): string[] {
+  if (after.module === "controle") return diffControl(before && before.module === "controle" ? before : null, after);
   if (after.module === "aereos") {
     if (!before || before.module !== "aereos") return [`Catálogo criado com ${after.products.length} produto(s)`];
     const old = new Map(before.products.map((p) => [plain(p.name), p]));
@@ -352,7 +373,7 @@ export function diffPlanningDoc(before: PlanningDoc | null, after: PlanningDoc):
     return lines.length ? lines : ["Sem mudanças de conteúdo"];
   }
   const unit = moduleInfo[after.module].mode === "area" ? "ha" : "kg/ha";
-  if (!before || before.module === "aereos") return [`Planilha criada com ${after.items.length} item(ns) e ${Object.keys(after.values).length} talhão(ões) com valores`];
+  if (!before || before.module !== after.module) return [`Planilha criada com ${after.items.length} item(ns) e ${Object.keys(after.values).length} talhão(ões) com valores`];
   const lines: string[] = [];
   const oldItems = new Map(before.items.map((item) => [item.id, item]));
   const newItems = new Map(after.items.map((item) => [item.id, item]));
@@ -382,5 +403,255 @@ export function diffPlanningDoc(before: PlanningDoc | null, after: PlanningDoc):
   if (valueLines.length > 60) lines.push(`… e mais ${valueLines.length - 60} talhão(ões) alterados`);
   const materials = [...new Set([...Object.keys(before.nutrients), ...Object.keys(after.nutrients)])];
   for (const material of materials) if (nutrientList(before.nutrients[material]) !== nutrientList(after.nutrients[material])) lines.push(`Garantias alteradas: ${material}`);
+  return lines.length ? lines : ["Sem mudanças de conteúdo"];
+}
+
+// ---------- Controle de adubos e corretivos ----------
+
+export const materialKey = (value: unknown) => plain(value);
+const nucleusKey = (value: unknown) => clean(value, 20).toUpperCase().replace("NC-VER", "NC-AGV");
+const cycleOf = (value: unknown) => (/SAFRINHA|ALGOD|MILHO/.test(plain(value)) ? "Safrinha" : "Safra");
+function isoDate(value: unknown) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  const text = clean(value, 30);
+  const br = text.match(/^(\d{2})[./](\d{2})[./](\d{4})/);
+  if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
+}
+
+export function normalizeControl(input: unknown): ControlDoc {
+  const raw = (input && typeof input === "object" ? input : {}) as Partial<Record<keyof ControlDoc, unknown>>;
+  const materials: Record<string, string> = {};
+  for (const [from, to] of Object.entries(raw.materials && typeof raw.materials === "object" ? (raw.materials as Record<string, unknown>) : {})) {
+    const key = materialKey(from);
+    const target = clean(to, 80);
+    if (key && target && materialKey(target) !== key) materials[key] = target;
+  }
+  const centers: Record<string, string> = {};
+  for (const [code, nucleus] of Object.entries(raw.centers && typeof raw.centers === "object" ? (raw.centers as Record<string, unknown>) : {})) {
+    const key = clean(code, 10).toUpperCase();
+    const value = nucleusKey(nucleus);
+    if (key && value) centers[key] = value;
+  }
+  let n = 0;
+  const id = (value: unknown, prefix: string) => clean(value, 40) || `${prefix}-${(n += 1)}`;
+  const stock: StockRow[] = (Array.isArray(raw.stock) ? raw.stock : []).map((entry) => {
+    const row = (entry || {}) as Record<string, unknown>;
+    return { id: id(row.id, "p"), nucleus: nucleusKey(row.nucleus), material: clean(row.material, 80), cycle: cycleOf(row.cycle), quantity: number(row.quantity) ?? 0, note: clean(row.note, 200) };
+  }).filter((row) => row.material && row.nucleus && row.quantity > 0);
+  const movements: MoveRow[] = (Array.isArray(raw.movements) ? raw.movements : []).map((entry) => {
+    const row = (entry || {}) as Record<string, unknown>;
+    return { id: id(row.id, "m"), date: isoDate(row.date), material: clean(row.material, 80), document: clean(row.document, 40), from: nucleusKey(row.from), to: nucleusKey(row.to), quantity: number(row.quantity) ?? 0, cycle: cycleOf(row.cycle), note: clean(row.note, 200) };
+  }).filter((row) => row.material && row.quantity > 0 && (row.from || row.to));
+  const ids = new Set<string>();
+  for (const row of [...stock, ...movements]) {
+    while (ids.has(row.id)) row.id = `${row.id}-x`;
+    ids.add(row.id);
+  }
+  const excluded = [...new Set((Array.isArray(raw.excluded) ? raw.excluded : []).map((value) => clean(value, 40)).filter(Boolean))].sort();
+  return { module: "controle", season: clean(raw.season, 20) || "2026/2027", materials, centers, stock, movements, purchasesFrom: isoDate(raw.purchasesFrom), excluded };
+}
+
+export const purchaseKey = (line: Pick<PurchaseLine, "doc" | "item">) => `${line.doc}/${line.item}`;
+// Situação do pedido no controle: entra, emitido antes do corte (já é passagem) ou excluído.
+export function purchaseStatus(control: ControlDoc, line: PurchaseLine): "controle" | "antes do corte" | "excluído" {
+  if (control.excluded.includes(purchaseKey(line))) return "excluído";
+  if (control.purchasesFrom && line.date && line.date < control.purchasesFrom) return "antes do corte";
+  return "controle";
+}
+
+// Linha de pedido de compra SAP já filtrada (fertilizantes e corretivos da safra), em kg.
+export type PurchaseLine = { doc: string; item: string; date: string; center: string; supplier: string; material: string; quantity: number; delivered: number; balance: number; unit: string; status: string };
+
+const sapNumber = (value: unknown) => {
+  if (typeof value === "number") return value;
+  const text = String(value ?? "").trim();
+  if (!text) return 0;
+  const n = Number(text.includes(",") ? text.replace(/\./g, "").replace(",", ".") : /^\d{1,3}(\.\d{3})+$/.test(text) ? text.replace(/\./g, "") : text);
+  return Number.isFinite(n) ? n : 0;
+};
+const field = (row: Record<string, unknown>, ...names: string[]) => {
+  const wanted = names.map((name) => plain(name));
+  for (const [key, value] of Object.entries(row)) if (wanted.includes(plain(key))) return value;
+  return undefined;
+};
+
+// Pedidos de compra (relatório SAP) → linhas de fertilizantes/corretivos da safra.
+export function purchaseLines(rows: Record<string, unknown>[], season: string): PurchaseLine[] {
+  const out: PurchaseLine[] = [];
+  for (const row of rows || []) {
+    if (!row || typeof row !== "object") continue;
+    const group = plain(field(row, "Grp.merc.", "Grupo de mercadorias", "Grp. mercadorias"));
+    if (!/FERTIL|CORRETIV/.test(group)) continue;
+    const rowSeason = clean(field(row, "Safra"), 20);
+    if (rowSeason && rowSeason !== season) continue;
+    if (clean(field(row, "Eliminado?", "Eliminado"), 5)) continue;
+    const unit = plain(field(row, "UMP", "UM", "Unidade"));
+    const factor = unit === "TO" || unit === "TON" || unit === "T" ? 1000 : 1;
+    const material = clean(field(row, "Descrição Material", "Descricao Material", "Texto breve"), 80);
+    if (!material) continue;
+    out.push({
+      doc: clean(field(row, "Doc.compra", "Pedido"), 20),
+      item: clean(field(row, "Item"), 10),
+      date: isoDate(field(row, "Data doc.")),
+      center: clean(field(row, "Centro"), 10).toUpperCase(),
+      supplier: clean(field(row, "Nome Fornecedor", "Fornecedor"), 60),
+      material,
+      quantity: sapNumber(field(row, "Qtd.pedido", "Qtd. pedido")) * factor,
+      delivered: sapNumber(field(row, "Qtde. Forn", "Qtde. Fornecida", "Qtd. fornecida")) * factor,
+      balance: sapNumber(field(row, "Saldo Forn", "Saldo Fornecer", "Saldo a fornecer")) * factor,
+      unit: factor === 1000 ? "TO" : unit || "KG",
+      status: clean(field(row, "Código de", "Código de liberação", "Status"), 20),
+    });
+  }
+  return out;
+}
+
+export type BalanceRow = {
+  nucleus: string;
+  material: string;
+  kind: "Corretivos" | "Adubação" | "Sem planejamento";
+  planned: number;
+  plannedSafra: number;
+  plannedSafrinha: number;
+  stock: number;
+  moveIn: number;
+  moveOut: number;
+  ordered: number;
+  delivered: number;
+  toDeliver: number;
+  available: number;
+  gap: number;
+  demand: number;
+  coverage: number | null;
+};
+
+// Balanço por núcleo × material: planejado (dose × área da base) contra passagem,
+// movimentações e pedidos SAP. Materiais com outro nome passam pelo de-para.
+export function buildBalance(input: { corretivos?: PlotPlan | null; adubacao?: PlotPlan | null; plots: BasePlotLike[]; control: ControlDoc; purchases: PurchaseLine[]; centers: Record<string, string> }) {
+  const { control } = input;
+  const canonical = new Map<string, string>();
+  const kinds = new Map<string, BalanceRow["kind"]>();
+  for (const plan of [input.corretivos, input.adubacao]) {
+    for (const item of plan?.items || []) {
+      const name = item.material || item.label;
+      const key = materialKey(control.materials[materialKey(name)] || name);
+      if (!canonical.has(key)) canonical.set(key, control.materials[materialKey(name)] || name);
+      if (!kinds.has(key)) kinds.set(key, plan?.module === "corretivos" ? "Corretivos" : "Adubação");
+    }
+  }
+  const resolve = (name: string) => {
+    const target = control.materials[materialKey(name)];
+    const key = materialKey(target || name);
+    if (!canonical.has(key)) canonical.set(key, target || name);
+    return key;
+  };
+  const centers: Record<string, string> = { ...input.centers, ...control.centers };
+  const rows = new Map<string, BalanceRow>();
+  const at = (nucleus: string, key: string) => {
+    const id = `${nucleus}|${key}`;
+    let row = rows.get(id);
+    if (!row) {
+      row = { nucleus, material: canonical.get(key) || key, kind: kinds.get(key) || "Sem planejamento", planned: 0, plannedSafra: 0, plannedSafrinha: 0, stock: 0, moveIn: 0, moveOut: 0, ordered: 0, delivered: 0, toDeliver: 0, available: 0, gap: 0, demand: 0, coverage: null };
+      rows.set(id, row);
+    }
+    return row;
+  };
+  const plotByCode = new Map(input.plots.map((plot) => [plotKey(plot.plot), plot]));
+  for (const plan of [input.corretivos, input.adubacao]) {
+    if (!plan) continue;
+    for (const [plotCode, values] of Object.entries(plan.values)) {
+      const plot = plotByCode.get(plotCode);
+      if (!plot) continue;
+      for (const item of plan.items) {
+        const dose = values[item.id];
+        if (!dose) continue;
+        const row = at(nucleusKey(plot.nucleus), resolve(item.material || item.label));
+        const kg = dose * plot.area;
+        row.planned += kg;
+        if (item.group === "Safrinha") row.plannedSafrinha += kg;
+        else row.plannedSafra += kg;
+      }
+    }
+  }
+  for (const stock of control.stock) at(stock.nucleus, resolve(stock.material)).stock += stock.quantity;
+  for (const move of control.movements) {
+    const key = resolve(move.material);
+    if (move.from) at(move.from, key).moveOut += move.quantity;
+    if (move.to) at(move.to, key).moveIn += move.quantity;
+  }
+  const unlinkedCenters = new Map<string, number>();
+  const unplannedMaterials = new Map<string, number>();
+  const skipped = { beforeCutoff: 0, excluded: 0 };
+  for (const line of input.purchases) {
+    const status = purchaseStatus(control, line);
+    if (status === "antes do corte") skipped.beforeCutoff += 1;
+    if (status === "excluído") skipped.excluded += 1;
+    if (status !== "controle") continue;
+    const nucleus = centers[line.center];
+    if (!nucleus) {
+      const code = line.center || "(vazio)";
+      unlinkedCenters.set(code, (unlinkedCenters.get(code) || 0) + line.quantity);
+      continue;
+    }
+    const key = resolve(line.material);
+    if (!kinds.has(key)) unplannedMaterials.set(line.material, (unplannedMaterials.get(line.material) || 0) + line.quantity);
+    const row = at(nucleusKey(nucleus), key);
+    row.ordered += line.quantity;
+    row.delivered += line.delivered;
+    row.toDeliver += line.balance;
+  }
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const list: BalanceRow[] = [...rows.values()].map((row) => {
+    const available = row.stock + row.moveIn - row.moveOut + row.ordered;
+    const gap = row.planned - available;
+    return {
+      ...row,
+      planned: round(row.planned), plannedSafra: round(row.plannedSafra), plannedSafrinha: round(row.plannedSafrinha),
+      stock: round(row.stock), moveIn: round(row.moveIn), moveOut: round(row.moveOut), ordered: round(row.ordered), delivered: round(row.delivered), toDeliver: round(row.toDeliver),
+      available: round(available), gap: round(gap), demand: round(Math.max(0, gap)), coverage: row.planned ? Math.round((available / row.planned) * 1000) / 10 : null,
+    };
+  });
+  list.sort((a, b) => a.material.localeCompare(b.material, "pt-BR") || a.nucleus.localeCompare(b.nucleus, "pt-BR"));
+  return {
+    rows: list,
+    skipped,
+    unlinkedCenters: [...unlinkedCenters.entries()].map(([center, quantity]) => ({ center, quantity: round(quantity) })),
+    unplannedMaterials: [...unplannedMaterials.entries()].map(([material, quantity]) => ({ material, quantity: round(quantity) })).sort((a, b) => b.quantity - a.quantity),
+    plannedMaterials: [...kinds.keys()].map((key) => canonical.get(key) || key).sort((a, b) => a.localeCompare(b, "pt-BR")),
+  };
+}
+
+function diffControl(before: ControlDoc | null, after: ControlDoc): string[] {
+  if (!before) return [`Controle criado com ${after.stock.length} linha(s) de passagem e ${after.movements.length} movimentação(ões)`];
+  const lines: string[] = [];
+  const kg = (value: number) => `${fmt(value)} kg`;
+  const stockLabel = (row: StockRow) => `${row.nucleus} · ${row.material} (${row.cycle})`;
+  const moveLabel = (row: MoveRow) => `${row.material} ${row.from || "—"} → ${row.to || "—"}${row.document ? ` nota ${row.document}` : ""}`;
+  const oldStock = new Map(before.stock.map((row) => [row.id, row]));
+  const newStock = new Map(after.stock.map((row) => [row.id, row]));
+  for (const row of after.stock) {
+    const prev = oldStock.get(row.id);
+    if (!prev) lines.push(`Passagem incluída: ${stockLabel(row)} ${kg(row.quantity)}`);
+    else if (prev.quantity !== row.quantity || stockLabel(prev) !== stockLabel(row) || prev.note !== row.note) lines.push(`Passagem alterada: ${stockLabel(prev)} ${kg(prev.quantity)} → ${stockLabel(row)} ${kg(row.quantity)}`);
+  }
+  for (const row of before.stock) if (!newStock.has(row.id)) lines.push(`Passagem excluída: ${stockLabel(row)} ${kg(row.quantity)}`);
+  const oldMoves = new Map(before.movements.map((row) => [row.id, row]));
+  const newMoves = new Map(after.movements.map((row) => [row.id, row]));
+  for (const row of after.movements) {
+    const prev = oldMoves.get(row.id);
+    if (!prev) lines.push(`Movimentação incluída: ${moveLabel(row)} ${kg(row.quantity)}`);
+    else if (JSON.stringify(prev) !== JSON.stringify(row)) lines.push(`Movimentação alterada: ${moveLabel(prev)} ${kg(prev.quantity)} → ${moveLabel(row)} ${kg(row.quantity)}`);
+  }
+  for (const row of before.movements) if (!newMoves.has(row.id)) lines.push(`Movimentação excluída: ${moveLabel(row)} ${kg(row.quantity)}`);
+  for (const key of new Set([...Object.keys(before.materials), ...Object.keys(after.materials)])) {
+    if (before.materials[key] !== after.materials[key]) lines.push(after.materials[key] ? `De-para: ${key} → ${after.materials[key]}` : `De-para removido: ${key}`);
+  }
+  for (const key of new Set([...Object.keys(before.centers), ...Object.keys(after.centers)])) {
+    if (before.centers[key] !== after.centers[key]) lines.push(after.centers[key] ? `Centro ${key} → ${after.centers[key]}` : `Centro removido: ${key}`);
+  }
+  if (before.purchasesFrom !== after.purchasesFrom) lines.push(`Data de corte dos pedidos: ${before.purchasesFrom || "—"} → ${after.purchasesFrom || "—"}`);
+  for (const key of after.excluded) if (!before.excluded.includes(key)) lines.push(`Pedido ${key} tirado do controle`);
+  for (const key of before.excluded) if (!after.excluded.includes(key)) lines.push(`Pedido ${key} voltou ao controle`);
   return lines.length ? lines : ["Sem mudanças de conteúdo"];
 }
