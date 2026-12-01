@@ -36,10 +36,30 @@ export const compactSource: Partial<Record<ImportSourceKey, CompactSource>> = {
 };
 
 // "MB52.XLSX", "PEDIDOS PENDENTES.xlsx" → fonte. Nome desconhecido → null.
+// Nomes gerados pelos sistemas, além do nome padrão de cada fonte.
+const generatedFileNames: Partial<Record<ImportSourceKey, RegExp[]>> = {
+  // Extração consolidada do planejamento: PlanejamentoConsolidado_1796038195648.xlsx
+  planejamento: [/^PLANEJAMENTO ?CONSOLIDADO( [0-9 ]+)?$/],
+  // Consulta de estoque do webAgil: U_31511-T_ConsultaEstoque-D_20261125083906.xlsx
+  estoqueWeb: [/^U [0-9]+ T CONSULTA ?ESTOQUE D [0-9]+$/],
+};
+
+// Aceita o nome padrão (MB52), o nome com data/hora no fim (MB52 01-12-2026,
+// com pelo menos 6 dígitos, para não confundir com cópias como "MB52 (1)") e
+// os nomes gerados acima. Extensão repetida (.xlsx.xlsx) é ignorada.
 export function sourceFromFileName(fileName: string) {
-  const base = String(fileName).replace(/^.*[\\/]/, "").replace(/\.(xlsx|xlsm|xls)$/i, "");
+  const base = String(fileName).replace(/^.*[\\/]/, "").replace(/(\.(xlsx|xlsm|xls))+$/i, "");
   const key = base.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
-  return importSources.find((source) => source.fileNames.some((name) => name.replace(/[^A-Z0-9]+/g, " ") === key)) ?? null;
+  const matchesName = (name: string) => {
+    const standard = name.replace(/[^A-Z0-9]+/g, " ");
+    if (key === standard) return true;
+    if (!key.startsWith(`${standard} `)) return false;
+    const suffix = key.slice(standard.length + 1);
+    return /^[0-9 ]+$/.test(suffix) && suffix.replace(/ /g, "").length >= 6;
+  };
+  return importSources.find((source) =>
+    source.fileNames.some(matchesName) || (generatedFileNames[source.key] || []).some((pattern) => pattern.test(key)),
+  ) ?? null;
 }
 
 function stockHeaderRow(XLSX: XLSX, sheet: XLSXModule.WorkSheet) {

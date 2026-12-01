@@ -72,9 +72,20 @@ var compactSource = {
 	transito: "transit",
 	pedidos: "pending"
 };
+var generatedFileNames = {
+	planejamento: [/^PLANEJAMENTO ?CONSOLIDADO( [0-9 ]+)?$/],
+	estoqueWeb: [/^U [0-9]+ T CONSULTA ?ESTOQUE D [0-9]+$/]
+};
 function sourceFromFileName(fileName) {
-	const key = String(fileName).replace(/^.*[\\/]/, "").replace(/\.(xlsx|xlsm|xls)$/i, "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
-	return importSources.find((source) => source.fileNames.some((name) => name.replace(/[^A-Z0-9]+/g, " ") === key)) ?? null;
+	const key = String(fileName).replace(/^.*[\\/]/, "").replace(/(\.(xlsx|xlsm|xls))+$/i, "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+	const matchesName = (name) => {
+		const standard = name.replace(/[^A-Z0-9]+/g, " ");
+		if (key === standard) return true;
+		if (!key.startsWith(`${standard} `)) return false;
+		const suffix = key.slice(standard.length + 1);
+		return /^[0-9 ]+$/.test(suffix) && suffix.replace(/ /g, "").length >= 6;
+	};
+	return importSources.find((source) => source.fileNames.some(matchesName) || (generatedFileNames[source.key] || []).some((pattern) => pattern.test(key))) ?? null;
 }
 function stockHeaderRow(XLSX, sheet) {
 	const index = XLSX.utils.sheet_to_json(sheet, {
