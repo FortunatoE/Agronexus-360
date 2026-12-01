@@ -240,13 +240,15 @@ O cliente mantém uma cópia sem as planilhas no IndexedDB, como apoio de interf
 
 Além da tela, os arquivos podem chegar por `POST /api/imports?name=<arquivo>&modified=<data ISO>`, com o conteúdo `.xlsx` no corpo e o cabeçalho `Authorization: Bearer <IMPORT_TOKEN>`. Um fluxo do Power Automate observa a pasta do SharePoint onde a extração do SAP salva os arquivos e envia cada arquivo novo.
 
-- A fonte é reconhecida pelo nome do arquivo (`MB52`, `MB5T`, `CN52`, `ZPS007`, `ZMM_BATCH`, `PEDIDOS PENDENTES`, `PEDIDOS COMPRA`, `PLANEJAMENTO`, `Estoque webAgil`, `Relação de solicitação webAgil`). Outros nomes são ignorados sem erro.
+- A fonte é reconhecida pelo nome do arquivo (`MB52`, `MB5T`, `CN52`, `ZPS007`, `ZMM_BATCH`, `PEDIDOS PENDENTES`, `PEDIDOS COMPRA`, `PLANEJAMENTO`, `Estoque webAgil`, `Relação de solicitação webAgil`), também com data no fim ou no nome gerado pelo sistema (`PlanejamentoConsolidado_…`, `U_…_ConsultaEstoque-D_…`). Outros nomes, e cópias como `MB52 (1)`, são ignorados sem erro.
 - A leitura usa o mesmo código do worker da tela (`lib/import-parse.ts`), então o resultado é igual ao da importação manual.
 - Arquivo idêntico ao último importado é ignorado; planilha vazia ou ilegível é recusada sem alterar a base.
 - Cada carga entra no histórico de importações (origem "Power Automate") e na auditoria.
 - Limite de 4,4 MB por arquivo (limite de requisição da Vercel).
 
 `IMPORT_TOKEN` é um texto aleatório de pelo menos 24 caracteres, cadastrado em **Production** na Vercel e no fluxo. Sem ele, a rota responde 503.
+
+> Passo a passo dos fluxos (pasta do SharePoint → AgroNexus e extração agendada), nomes de arquivo aceitos e respostas da API: [docs/POWER-AUTOMATE.md](docs/POWER-AUTOMATE.md).
 
 #### Controle das automações
 

@@ -23,6 +23,22 @@ test("o nome do arquivo exportado pelo SAP indica a fonte", () => {
   for (const name of ["log.xlsx", "MB52 copia.xlsx", "script_atualizardemanda.xlsm"]) assert.equal(sourceFromFileName(name), null, name);
 });
 
+test("nomes gerados pelos sistemas e com data no fim também indicam a fonte", () => {
+  const cases = {
+    "PlanejamentoConsolidado_1796038195648.xlsx.xlsx": "planejamento",
+    "PlanejamentoConsolidado.xlsx": "planejamento",
+    "U_31511-T_ConsultaEstoque-D_20261125083906.xlsx": "estoqueWeb",
+    "MB52 01-12-2026.xlsx": "estoqueMb52",
+    "ZPS007_20261201.xlsx": "execucao",
+    "PEDIDOS COMPRA 2026-12-01 0715.xlsx": "pedidosCompra",
+  };
+  for (const [name, key] of Object.entries(cases)) assert.equal(sourceFromFileName(name)?.key, key, name);
+  // Cópias e planilhas de planejamento de outros temas continuam ignoradas.
+  for (const name of ["MB52 (1).xlsx", "MB52 1.xlsx", "PLANEJAMENTO MANEJO.xlsx", "GERAL - Base planejamento variedades.xlsx", "MB52 copia 20261201.xlsx"]) {
+    assert.equal(sourceFromFileName(name), null, name);
+  }
+});
+
 test("fontes e linhas de cabeçalho iguais às da tela de Importações", () => {
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8").replace(/\s+/g, " ");
   for (const source of importSources) {
