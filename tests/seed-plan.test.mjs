@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeBase } from "../api/_generated/plot-base.mjs";
-import { analyzeQuotes, closingSummary, leftoverEstimate, parseSeedWorkbook, plannedVarietyKeys, quoteCoverage, seedDistribution, varietyKey } from "../api/_generated/seed-plan.mjs";
+import { analyzeQuotes, closingSummary, leftoverEstimate, parseSeedWorkbook, normalizePackaging, plannedVarietyKeys, quoteCoverage, seedDistribution, varietyKey } from "../api/_generated/seed-plan.mjs";
 
 const varieties = [
   { name: "SOJA A", nameBJ: "SOJA A BJ", culture: "SOJA", seedsPerMeter: 15 },
@@ -151,4 +151,14 @@ test("colunas opcionais da cotação: sem/ha, ha/sc, área planejada, fechada, f
   assert.deepEqual([info.seedsPerHa, info.haPerBag, info.plannedArea, info.closedArea, info.missingArea], [333333.33, 6, 600, 150, 450]);
   assert.equal(info.missingBags, 75, "30 bags de 5 milhões = 75 embalagens de 2 milhões");
   assert.equal(info.totalValue, 225000);
+});
+
+test("premissa de embalagem: aceita 5MM/200K, muda os bags e converte o fechado", () => {
+  assert.deepEqual(normalizePackaging({ SOJA: "2,5MM", ALGODÃO: "250K", MILHO: 5 }), { SOJA: 2_500_000, ALGODÃO: 250_000, MILHO: 60_000 });
+  assert.deepEqual(normalizeBase({ plots: [] }).seedPackaging, { SOJA: 5_000_000, ALGODÃO: 200_000, MILHO: 60_000 });
+  const packaging = { SOJA: 2_500_000, ALGODÃO: 200_000, MILHO: 60_000 };
+  const distribution = seedDistribution([plot({ soy: "SOJA A", area: 450 }), plot({ soy: "SOJA A", nucleus: "NC-2", area: 150 })], varieties, undefined, packaging);
+  const [row] = closingSummary(distribution, [{ nucleus: "NC-1", variety: "SOJA A", bags: 10, seedsPerBag: 5_000_000 }], varieties, packaging);
+  // 200 milhões ÷ 2,5 milhões = 80 bags planejados; 10 bags de 5 milhões = 20 bags de 2,5 milhões fechados.
+  assert.deepEqual([row.plannedBags, row.closedBags, row.missingBags], [80, 20, 60]);
 });

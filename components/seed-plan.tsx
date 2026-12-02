@@ -9,15 +9,16 @@ import {
   analyzeQuotes,
   catalogEntry,
   closingSummary,
-  defaultSeedsPerBag,
   defaultThousandSeedWeight,
   leftoverEstimate,
+  normalizePackaging,
   normalizeSpacing,
   parseSeedWorkbook,
   plannedVarietyKeys,
   quoteCoverage,
   plainName,
   seedDistribution,
+  seedsPerBagOf,
   varietyKey,
   type QuoteCoverage,
   type SeedClosing,
@@ -72,11 +73,12 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
 
   // Base salva antes do espaçamento existir vem sem ele: usa o padrão.
   const spacing = useMemo(() => normalizeSpacing(base.seedSpacing), [base.seedSpacing]);
+  const packaging = useMemo(() => normalizePackaging(base.seedPackaging), [base.seedPackaging]);
   const quotes = useMemo(() => base.seedQuotes ?? [], [base.seedQuotes]);
   const closings = useMemo(() => base.seedClosings ?? [], [base.seedClosings]);
   const leftovers = useMemo(() => base.seedLeftovers ?? [], [base.seedLeftovers]);
-  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties, spacing), [base.plots, spacing, base.varieties]);
-  const summary = useMemo(() => closingSummary(distribution, closings, base.varieties), [closings, distribution, base.varieties]);
+  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties, spacing, packaging), [base.plots, packaging, spacing, base.varieties]);
+  const summary = useMemo(() => closingSummary(distribution, closings, base.varieties, packaging), [closings, distribution, packaging, base.varieties]);
   const monthlyRate = (numberOrNull(rate) ?? 0) / 100;
   const dollarRate = numberOrNull(dollar);
   const hasDollarQuotes = quotes.some((quote) => quote.currency === "USD");
@@ -171,12 +173,12 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
           catalogRate={(variety) => catalogEntry(base.varieties, variety)?.seedsPerMeter ?? null}
           isPlanned={isPlanned}
           editing={editing}
-          onAdd={() => onChange({ seedQuotes: [...quotes, { id: newId("cotacao"), culture: culture || "SOJA", variety: "", supplier: "", status: "COTAÇÃO", seedsPerMeter: null, seedsPerBag: defaultSeedsPerBag[culture || "SOJA"], currency: "BRL", bagPrice: null, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "" }] })}
+          onAdd={() => onChange({ seedQuotes: [...quotes, { id: newId("cotacao"), culture: culture || "SOJA", variety: "", supplier: "", status: "COTAÇÃO", seedsPerMeter: null, seedsPerBag: packaging[culture || "SOJA"], currency: "BRL", bagPrice: null, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "" }] })}
           onRemove={(id) => onChange({ seedQuotes: quotes.filter((row) => row.id !== id) })}
           rate={monthlyRate}
           setQuote={setQuote}
           spacing={spacing}
-          coverage={(row) => quoteCoverage(row, distribution, summary, base.varieties, spacing)}
+          coverage={(row) => quoteCoverage(row, distribution, summary, base.varieties, spacing, packaging)}
         />
       ) : null}
 
@@ -188,7 +190,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
           editing={editing}
           expanded={expanded}
           nucleus={nucleus}
-          onAdd={() => onChange({ seedClosings: [...closings, { id: newId("fechamento"), culture: culture || "SOJA", supplier: "", order: "", nucleus: nucleus || "", variety: "", bags: 0, delivered: null, seedsPerBag: defaultSeedsPerBag[culture || "SOJA"], bagPrice: null, freight: "CIF", dueDate: "", delivery: "", pickup: "", seller: "" }] })}
+          onAdd={() => onChange({ seedClosings: [...closings, { id: newId("fechamento"), culture: culture || "SOJA", supplier: "", order: "", nucleus: nucleus || "", variety: "", bags: 0, delivered: null, seedsPerBag: packaging[culture || "SOJA"], bagPrice: null, freight: "CIF", dueDate: "", delivery: "", pickup: "", seller: "" }] })}
           onRemove={(id) => onChange({ seedClosings: closings.filter((row) => row.id !== id) })}
           setClosing={setClosing}
           summary={summary.filter((row) => cultureOk(row.culture) && matches(row.variety) && (!nucleus || row.nuclei.some((item) => item.nucleus === nucleus)))}
@@ -202,12 +204,12 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
           editing={editing}
           onAdd={() => onChange({ seedLeftovers: [...leftovers, { id: newId("sobra"), nucleus: nucleus || "", variety: "", kg: null, seedsPerMeter: null, thousandSeedWeight: defaultThousandSeedWeight, status: "Informada", note: "" }] })}
           onRemove={(id) => onChange({ seedLeftovers: leftovers.filter((row) => row.id !== id) })}
-          rows={leftovers.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.nucleus) && (!culture || !row.variety || leftoverEstimate(row, base.varieties, spacing).culture === culture))}
+          rows={leftovers.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.nucleus) && (!culture || !row.variety || leftoverEstimate(row, base.varieties, spacing, packaging).culture === culture))}
           setLeftover={setLeftover}
         />
       ) : null}
 
-      {view === "premissas" ? <PremisesView editing={editing} onChange={(seedSpacing) => onChange({ seedSpacing })} spacing={spacing} /> : null}
+      {view === "premissas" ? <PremisesView editing={editing} onChange={onChange} packaging={packaging} spacing={spacing} /> : null}
 
       <datalist id="sementes-variedades">{base.varieties.map((variety) => <option key={variety.name} value={variety.name} />)}</datalist>
       <datalist id="sementes-nucleos">{nuclei.map((item) => <option key={item} value={item} />)}</datalist>
@@ -219,40 +221,62 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
 
 // ------------------------------------------------------------- premissas
 
-const premiseRows: { culture: string; label: string; usage: string }[] = [
-  { culture: "SOJA", label: "Soja", usage: "Sementes/ha = sem/m ÷ espaçamento × 10.000 — bags, custo/ha, área das cotações e sobras" },
-  { culture: "ALGODÃO", label: "Algodão", usage: "Sementes/ha = sem/m ÷ espaçamento × 10.000 — sacos, custo/ha, área das cotações e sobras" },
-  { culture: "MILHO", label: "Milho", usage: "Só referência: o milho é calculado pela população por hectare (POP.)" },
+const premiseRows: { culture: string; label: string; pack: string; usage: string }[] = [
+  { culture: "SOJA", label: "Soja", pack: "bag", usage: "Sementes/ha = sem/m ÷ espaçamento × 10.000. Bags = sementes ÷ embalagem." },
+  { culture: "ALGODÃO", label: "Algodão", pack: "saco", usage: "Sementes/ha = sem/m ÷ espaçamento × 10.000. Sacos = sementes ÷ embalagem." },
+  { culture: "MILHO", label: "Milho", pack: "saco", usage: "Usa a população por hectare (POP.); o espaçamento fica só como referência." },
 ];
+const seedCount = (value: number) => (value >= 1_000_000 ? `${decimal.format(value / 1_000_000)} milhões` : `${decimal.format(value / 1_000)} mil`);
+const seedCode = (value: number) => (value >= 1_000_000 ? `${String(value / 1_000_000).replace(".", ",")}MM` : `${String(value / 1_000).replace(".", ",")}K`);
 
-function PremisesView({ editing, onChange, spacing }: { editing: boolean; onChange: (spacing: SeedData["seedSpacing"]) => void; spacing: SeedData["seedSpacing"] }) {
+// Campo que só grava ao sair dele, para não brigar com o que está sendo digitado.
+function PremiseInput({ label, onCommit, parse, text, value }: { label: string; onCommit: (value: number) => void; parse: (text: string) => number | null; text: (value: number) => string; value: number }) {
+  return (
+    <input
+      aria-label={label}
+      className="w-28 rounded-md border border-slate-300 px-2 py-1 text-right text-sm"
+      defaultValue={text(value)}
+      inputMode="decimal"
+      key={`${label}-${value}`}
+      onBlur={(event) => {
+        const parsed = parse(event.target.value);
+        if (parsed === null) event.target.value = text(value);
+        else if (parsed !== value) onCommit(parsed);
+      }}
+    />
+  );
+}
+
+function PremisesView({ editing, onChange, packaging, spacing }: { editing: boolean; onChange: (changes: Partial<SeedData>) => void; packaging: SeedData["seedPackaging"]; spacing: SeedData["seedSpacing"] }) {
+  const parseMeters = (text: string) => { const meters = numberOrNull(text); return meters !== null && meters >= 0.1 && meters <= 3 ? meters : null; };
+  const parseSeeds = (text: string) => { const seeds = seedsPerBagOf(text.trim().replace(/\./g, ""), 0); return seeds >= 1_000 && seeds <= 100_000_000 ? seeds : null; };
   return (
     <div className="mt-3 space-y-3">
-      <p className="text-xs text-slate-500">Espaçamento entre linhas de cada cultura, em metros (entre 0,10 e 3). {editing ? "Altere e clique em Salvar para gravar junto com a base." : "Para alterar, entre em Editar."}</p>
+      <p className="text-xs text-slate-500">
+        Premissas usadas nos cálculos de sementes. Espaçamento em metros (0,10 a 3). Embalagem em sementes por bag/saco: aceita 5MM, 200K, 60K ou o número inteiro. Fechamentos e cotações com embalagem diferente são convertidos para esta. {editing ? "Altere e clique em Salvar para gravar junto com a base." : "Para alterar, entre em Editar."}
+      </p>
       <div className="overflow-auto rounded-xl border border-slate-200">
-        <table className="w-full min-w-[640px] text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Cultura", "Espaçamento (m)", "Onde é usado"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+        <table className="w-full min-w-[760px] text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Cultura", "Espaçamento (m)", "Embalagem padrão", "Como é usado"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {premiseRows.map((row) => (
               <tr key={row.culture}>
                 <td className={`${td} font-medium`}>{row.label}</td>
                 <td className="px-3 py-1.5">
                   {editing ? (
-                    <input
-                      aria-label={`Espaçamento ${row.label}`}
-                      className="w-24 rounded-md border border-slate-300 px-2 py-1 text-right text-sm"
-                      defaultValue={numText(spacing[row.culture])}
-                      inputMode="decimal"
-                      key={`${row.culture}-${spacing[row.culture]}`}
-                      onBlur={(event) => {
-                        const meters = numberOrNull(event.target.value);
-                        if (meters !== null && meters >= 0.1 && meters <= 3) {
-                          if (meters !== spacing[row.culture]) onChange({ ...spacing, [row.culture]: meters });
-                        } else event.target.value = numText(spacing[row.culture]);
-                      }}
-                    />
+                    <PremiseInput label={`Espaçamento ${row.label}`} onCommit={(meters) => onChange({ seedSpacing: { ...spacing, [row.culture]: meters } })} parse={parseMeters} text={(value) => numText(value)} value={spacing[row.culture]} />
                   ) : (
                     <span className="tabular-nums">{decimal.format(spacing[row.culture])} m</span>
+                  )}
+                </td>
+                <td className="px-3 py-1.5">
+                  {editing ? (
+                    <span className="flex items-center gap-2">
+                      <PremiseInput label={`Embalagem ${row.label}`} onCommit={(seeds) => onChange({ seedPackaging: { ...packaging, [row.culture]: seeds } })} parse={parseSeeds} text={seedCode} value={packaging[row.culture]} />
+                      <span className="text-xs text-slate-500">{seedCount(packaging[row.culture])} por {row.pack}</span>
+                    </span>
+                  ) : (
+                    <span className="tabular-nums">{seedCode(packaging[row.culture])} <span className="text-xs text-slate-500">({seedCount(packaging[row.culture])} por {row.pack})</span></span>
                   )}
                 </td>
                 <td className={`${td} text-xs text-slate-600`}>{row.usage}</td>
@@ -409,7 +433,7 @@ function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; r
   const missingRate = rows.filter((row) => !row.seedsPerMeter);
   return (
     <div className="mt-3 space-y-2">
-      <p className="text-xs text-slate-500">Bags/sacos = área × sementes/ha ÷ sementes por embalagem (soja 5 milhões, algodão 200 mil, milho 60 mil). Soja usa o sem/m do talhão; algodão usa o catálogo e desconta a área de Sem. BE do que precisa ser comprado; milho usa a população do talhão (POP.) ou do catálogo.</p>
+      <p className="text-xs text-slate-500">Bags/sacos = área × sementes/ha ÷ sementes por embalagem (definidas na aba Premissas). Soja usa o sem/m do talhão; algodão usa o catálogo e desconta a área de Sem. BE do que precisa ser comprado; milho usa a população do talhão (POP.) ou do catálogo.</p>
       {missingRate.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Sem sem/m ou população (não entram nos bags): {missingRate.map((row) => `${row.variety} · ${row.nucleus}`).join("; ")}.</p> : null}
       <div className="overflow-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[820px] text-sm">
@@ -589,7 +613,7 @@ function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, s
 // ------------------------------------------------------------- sobras
 
 function LeftoversView({ base, editing, onAdd, onRemove, rows, setLeftover }: { base: PlotBase; editing: boolean; onAdd: () => void; onRemove: (id: string) => void; rows: SeedLeftover[]; setLeftover: (id: string, changes: Partial<SeedLeftover>) => void }) {
-  const estimates = rows.map((row) => ({ row, estimate: leftoverEstimate(row, base.varieties, normalizeSpacing(base.seedSpacing)) }));
+  const estimates = rows.map((row) => ({ row, estimate: leftoverEstimate(row, base.varieties, normalizeSpacing(base.seedSpacing), normalizePackaging(base.seedPackaging)) }));
   const totals = estimates.reduce((sum, { row, estimate }) => ({ kg: sum.kg + (row.kg || 0), ha: sum.ha + (estimate.hectares || 0), bags: sum.bags + estimate.bags }), { kg: 0, ha: 0, bags: 0 });
   const pending = rows.filter((row) => /CONFIRMAR/i.test(row.status)).length;
   const cards: [string, string][] = [

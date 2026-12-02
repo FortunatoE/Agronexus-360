@@ -161,6 +161,9 @@ export function diffPlotBase(before: PlotBase | null, after: PlotBase): string[]
     const old = before.seedSpacing?.[culture];
     const now = after.seedSpacing?.[culture];
     if (old !== undefined && now !== undefined && old !== now) changes.push(`Espaçamento ${label}: ${fmt(old)} → ${fmt(now)} m`);
+    const oldPack = before.seedPackaging?.[culture];
+    const newPack = after.seedPackaging?.[culture];
+    if (oldPack !== undefined && newPack !== undefined && oldPack !== newPack) changes.push(`Embalagem ${label}: ${fmt(oldPack)} → ${fmt(newPack)} sementes`);
   }
   return limit(changes.length ? changes : ["Salvo sem alterações de conteúdo"]);
 }
