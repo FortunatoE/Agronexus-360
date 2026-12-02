@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeBase } from "../api/_generated/plot-base.mjs";
-import { analyzeQuotes, closingSummary, leftoverEstimate, parseSeedWorkbook, seedDistribution } from "../api/_generated/seed-plan.mjs";
+import { analyzeQuotes, closingSummary, leftoverEstimate, parseSeedWorkbook, plannedVarietyKeys, quoteCoverage, seedDistribution, varietyKey } from "../api/_generated/seed-plan.mjs";
 
 const varieties = [
   { name: "SOJA A", nameBJ: "SOJA A BJ", culture: "SOJA", seedsPerMeter: 15 },
@@ -60,6 +60,16 @@ test("cotações: mais barato pelo custo do bag com frete; compensa mais pelo cu
   assert.equal(by.F2.best, true, "pagar 12 meses depois compensa a 2% a.m.");
 });
 
+test("cotação em dólar: valor e frete convertidos pelo dólar informado antes de comparar", () => {
+  const quote = (changes) => ({ id: changes.supplier, variety: "SOJA A", status: "", seedsPerMeter: null, seedsPerBag: 5_000_000, currency: "BRL", freight: "CIF", freightPerBag: null, dueDate: "2027-01-01", pickup: "", note: "", ...changes });
+  const quotes = [quote({ supplier: "R", bagPrice: 7400 }), quote({ supplier: "D", currency: "USD", bagPrice: 1300, freight: "FOB", freightPerBag: 20 })];
+  const withoutDollar = analyzeQuotes(quotes, varieties, 0.01, new Date("2026-12-01T00:00:00Z"));
+  assert.deepEqual([withoutDollar[1].totalBag, withoutDollar[1].missing, withoutDollar[0].cheapest], [null, "Informe o dólar", true]);
+  const rows = analyzeQuotes(quotes, varieties, 0.01, new Date("2026-12-01T00:00:00Z"), 5.5);
+  assert.equal(rows[1].totalBag, 7260, "(1.300 + 20) × 5,50");
+  assert.deepEqual([rows[0].cheapest, rows[1].cheapest], [false, true]);
+});
+
 test("sobra: hectares e bags a partir do peso e do PMS", () => {
   const estimate = leftoverEstimate({ variety: "SOJA A", kg: 650, thousandSeedWeight: 170, seedsPerMeter: 14.5 }, varieties);
   assert.equal(estimate.hectares, 11.87);
@@ -78,6 +88,14 @@ test("planilha: lê cotação, fechamento e sobra pelos cabeçalhos", () => {
   assert.deepEqual([parsed.seedQuotes[0].variety, parsed.seedQuotes[0].freight, parsed.seedQuotes[0].dueDate, parsed.seedQuotes[0].pickup], ["SOJA A", "FOB", "2026-05-25", "NOVA MUTUM - MT"]);
   assert.deepEqual([parsed.seedClosings[0].variety, parsed.seedClosings[0].order, parsed.seedClosings[0].dueDate, parsed.seedClosings[0].bags], ["SOJA A", "4501", "2026-06-30", 70]);
   assert.deepEqual(parsed.seedLeftovers.map((row) => [row.nucleus, row.kg, row.thousandSeedWeight, row.status]), [["NC-1", 650, 170, "Informada"], ["NC-2", null, 170, "A confirmar"]]);
+});
+
+test("espaçamento configurado muda bags e custo/ha; valor fora do intervalo volta ao padrão", () => {
+  const rows = seedDistribution([plot({ soy: "SOJA A", area: 450 })], varieties, { SOJA: 0.5, ALGODÃO: 0.9 });
+  // 15 sem/m ÷ 0,50 m = 300 mil/ha × 450 ha = 135 milhões → 27 bags.
+  assert.equal(rows[0].bags, 27);
+  assert.deepEqual(normalizeBase({ plots: [], seedSpacing: { SOJA: "0,5", ALGODÃO: 9 } }).seedSpacing, { SOJA: 0.5, ALGODÃO: 0.9 });
+  assert.deepEqual(normalizeBase({ plots: [] }).seedSpacing, { SOJA: 0.45, ALGODÃO: 0.9 });
 });
 
 test("milho: população por hectare e sacos de 60 mil", () => {
@@ -107,12 +125,30 @@ test("planilha do algodão: saco com tratamento, aba repetida entra uma vez e so
 test("a base guarda as listas de sementes e descarta linhas vazias", () => {
   const base = normalizeBase({
     plots: [{ nucleus: "NC-1", farm: "F", plot: "T-1", area: 10, soy: "SOJA A" }],
-    seedQuotes: [{ variety: "SOJA A", supplier: "F1", bagPrice: "8.000,50", freight: "fob" }, { variety: "", supplier: "" }],
+    seedQuotes: [{ variety: "SOJA A", supplier: "F1", bagPrice: "8.000,50", freight: "fob", currency: "US$" }, { variety: "", supplier: "" }],
     seedClosings: [{ variety: "SOJA A", nucleus: "NC-1", bags: 10, seedsPerBag: "5MM" }, { variety: "SOJA A", bags: 0 }],
     seedLeftovers: [{ nucleus: "NC-1", variety: "SOJA A", kg: 100 }],
   });
-  assert.deepEqual([base.seedQuotes.length, base.seedQuotes[0].bagPrice, base.seedQuotes[0].freight], [1, 8000.5, "FOB"]);
+  assert.deepEqual([base.seedQuotes.length, base.seedQuotes[0].bagPrice, base.seedQuotes[0].freight, base.seedQuotes[0].currency], [1, 8000.5, "FOB", "USD"]);
+  assert.equal(normalizeBase({ plots: [], seedQuotes: [{ variety: "A", supplier: "B" }] }).seedQuotes[0].currency, "BRL", "sem moeda = reais");
   assert.deepEqual([base.seedClosings.length, base.seedClosings[0].seedsPerBag], [1, 5_000_000]);
   assert.equal(base.seedLeftovers[0].thousandSeedWeight, 170);
   assert.deepEqual(normalizeBase({ plots: [] }).seedQuotes, [], "base antiga sem sementes continua válida");
+});
+
+test("variedade planejada: tem área na base, aceitando o nome BJ", () => {
+  const keys = plannedVarietyKeys(seedDistribution([plot({ soy: "SOJA A", area: 10 })], varieties), varieties);
+  assert.equal(keys.has(varietyKey(varieties, "SOJA", "soja a bj")), true);
+  assert.equal(keys.has(varietyKey(varieties, "SOJA", "OUTRA")), false);
+});
+
+test("colunas opcionais da cotação: sem/ha, ha/sc, área planejada, fechada, faltante e valor", () => {
+  const distribution = seedDistribution([plot({ soy: "SOJA A", area: 450 }), plot({ soy: "SOJA A", nucleus: "NC-2", area: 150 })], varieties);
+  const summary = closingSummary(distribution, [{ nucleus: "NC-1", variety: "SOJA A", bags: 10, seedsPerBag: 5_000_000 }], varieties);
+  const [quote] = analyzeQuotes([{ id: "q", culture: "SOJA", variety: "SOJA A", supplier: "F", status: "", seedsPerMeter: null, seedsPerBag: 2_000_000, currency: "BRL", bagPrice: 3000, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "" }], varieties, 0.01, new Date("2026-12-01T00:00:00Z"));
+  const info = quoteCoverage(quote, distribution, summary, varieties);
+  // 600 ha × 333.333 = 200 milhões = 40 bags de 5 milhões; 10 fechados → 150 ha fechados, 450 ha e 30 bags faltando.
+  assert.deepEqual([info.seedsPerHa, info.haPerBag, info.plannedArea, info.closedArea, info.missingArea], [333333.33, 6, 600, 150, 450]);
+  assert.equal(info.missingBags, 75, "30 bags de 5 milhões = 75 embalagens de 2 milhões");
+  assert.equal(info.totalValue, 225000);
 });

@@ -7,13 +7,18 @@ import { Fragment, useMemo, useState } from "react";
 import type { PlotBase } from "@/lib/plot-base";
 import {
   analyzeQuotes,
+  catalogEntry,
   closingSummary,
   defaultSeedsPerBag,
   defaultThousandSeedWeight,
   leftoverEstimate,
   parseSeedWorkbook,
+  plannedVarietyKeys,
+  quoteCoverage,
   plainName,
   seedDistribution,
+  varietyKey,
+  type QuoteCoverage,
   type SeedClosing,
   type SeedData,
   type SeedLeftover,
@@ -25,12 +30,15 @@ type View = "cotacoes" | "distribuicao" | "fechamentos" | "sobras";
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
+const integer = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const shortDate = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", timeZone: "UTC" });
 const input = "w-full min-w-0 rounded-md border border-slate-300 px-1.5 py-0.5 text-xs";
 const th = "px-2 py-2 text-left font-semibold";
 const td = "px-2 py-1";
 const num = "px-2 py-1 text-right tabular-nums";
 const fmtMoney = (value: number | null) => (value === null ? "—" : money.format(value));
+const dollars = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "USD" });
+const fmtIn = (value: number | null, currency: string) => (value === null ? "—" : currency === "USD" ? dollars.format(value) : money.format(value));
 const fmtDate = (value: string) => (value ? shortDate.format(new Date(`${value}T00:00:00Z`)) : "—");
 // Aceita "8489,38", "8.489,38" e "14.5".
 const numberOrNull = (value: string) => {
@@ -56,23 +64,45 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
   const [nucleus, setNucleus] = useState("");
   const [search, setSearch] = useState("");
   const [rate, setRate] = useState("1");
+  const [dollar, setDollar] = useState("");
+  const [planning, setPlanning] = useState<"" | "sim" | "nao">("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState("");
 
   const quotes = useMemo(() => base.seedQuotes ?? [], [base.seedQuotes]);
   const closings = useMemo(() => base.seedClosings ?? [], [base.seedClosings]);
   const leftovers = useMemo(() => base.seedLeftovers ?? [], [base.seedLeftovers]);
-  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties), [base.plots, base.varieties]);
+  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties, base.seedSpacing), [base.plots, base.seedSpacing, base.varieties]);
   const summary = useMemo(() => closingSummary(distribution, closings, base.varieties), [closings, distribution, base.varieties]);
   const monthlyRate = (numberOrNull(rate) ?? 0) / 100;
-  const analysis = useMemo(() => analyzeQuotes(quotes, base.varieties, monthlyRate, new Date()), [base.varieties, monthlyRate, quotes]);
+  const dollarRate = numberOrNull(dollar);
+  const hasDollarQuotes = quotes.some((quote) => quote.currency === "USD");
+  const analysis = useMemo(() => analyzeQuotes(quotes, base.varieties, monthlyRate, new Date(), dollarRate, base.seedSpacing), [base.seedSpacing, base.varieties, dollarRate, monthlyRate, quotes]);
 
   const term = plainName(search);
   const matches = (...values: string[]) => !term || values.some((value) => plainName(value).includes(term));
   const nuclei = [...new Set([...distribution.map((row) => row.nucleus), ...closings.map((row) => row.nucleus), ...leftovers.map((row) => row.nucleus)].filter(Boolean))].sort();
   const cultureOk = (value: string) => !culture || value === culture;
 
-  const setQuote = (id: string, changes: Partial<SeedQuote>) => onChange({ seedQuotes: quotes.map((row) => (row.id === id ? { ...row, ...changes } : row)) });
+  // Variedade do catálogo preenche o sem/m (e a cultura) sozinha, sem apagar um sem/m digitado à mão.
+  const setQuote = (id: string, changes: Partial<SeedQuote>) =>
+    onChange({
+      seedQuotes: quotes.map((row) => {
+        if (row.id !== id) return row;
+        if (changes.variety === undefined) return { ...row, ...changes };
+        const before = catalogEntry(base.varieties, row.variety);
+        const after = catalogEntry(base.varieties, changes.variety);
+        const typedByHand = row.seedsPerMeter !== null && row.seedsPerMeter !== (before?.seedsPerMeter ?? null);
+        return {
+          ...row,
+          ...changes,
+          ...(after?.seedsPerMeter && !typedByHand ? { seedsPerMeter: after.seedsPerMeter } : {}),
+          ...(after?.culture ? { culture: after.culture } : {}),
+        };
+      }),
+    });
+  const planned = useMemo(() => plannedVarietyKeys(distribution, base.varieties), [base.varieties, distribution]);
+  const isPlanned = (culture: string, variety: string) => planned.has(varietyKey(base.varieties, culture, variety));
   const setClosing = (id: string, changes: Partial<SeedClosing>) => onChange({ seedClosings: closings.map((row) => (row.id === id ? { ...row, ...changes } : row)) });
   const setLeftover = (id: string, changes: Partial<SeedLeftover>) => onChange({ seedLeftovers: leftovers.map((row) => (row.id === id ? { ...row, ...changes } : row)) });
   const toggle = (key: string) =>
@@ -119,7 +149,31 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
         <label className="grid gap-1 text-xs font-semibold">Cultura<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setCulture(event.target.value)} value={culture}><option value="SOJA">Soja</option><option value="ALGODÃO">Algodão</option><option value="MILHO">Milho</option><option value="">Todas</option></select></label>
         {view !== "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Núcleo<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setNucleus(event.target.value)} value={nucleus}><option value="">Todos</option>{nuclei.map((item) => <option key={item}>{item}</option>)}</select></label> : null}
         <label className="grid gap-1 text-xs font-semibold">Variedade ou fornecedor<input className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setSearch(event.target.value)} placeholder="Digite para filtrar" value={search} /></label>
+        {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Planejamento<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setPlanning(event.target.value as "" | "sim" | "nao")} value={planning}><option value="">Todas</option><option value="sim">Planejadas</option><option value="nao">Sem planejamento</option></select></label> : null}
         {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Taxa (% a.m.)<input className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" inputMode="decimal" onChange={(event) => setRate(event.target.value)} value={rate} /></label> : null}
+        {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Dólar (R$ por US$)<input className={`w-28 rounded-lg border px-2 py-1.5 text-sm font-normal ${hasDollarQuotes && !dollarRate ? "border-amber-400 bg-amber-50" : "border-slate-300"}`} inputMode="decimal" onChange={(event) => setDollar(event.target.value)} placeholder="ex.: 5,40" value={dollar} /></label> : null}
+        {view !== "fechamentos" ? (
+          <fieldset className="flex items-end gap-2 rounded-lg border border-slate-200 px-2 pb-1.5 pt-0.5" title={editing ? "Vale para bags, custo/ha e sobras; salva junto com a base" : "Para mudar, entre em Editar"}>
+            <legend className="px-1 text-xs font-semibold">Espaçamento (m)</legend>
+            {(["SOJA", "ALGODÃO"] as const).map((item) => (
+              <label className="grid gap-0.5 text-[11px] text-slate-600" key={item}>
+                {item === "SOJA" ? "Soja" : "Algodão"}
+                <input
+                  className="w-16 rounded-md border border-slate-300 px-2 py-1 text-right text-sm disabled:bg-slate-50"
+                  defaultValue={numText(base.seedSpacing[item])}
+                  disabled={!editing}
+                  inputMode="decimal"
+                  key={`${item}-${base.seedSpacing[item]}-${editing}`}
+                  onBlur={(event) => {
+                    const meters = numberOrNull(event.target.value);
+                    if (meters !== null && meters >= 0.1 && meters <= 3 && meters !== base.seedSpacing[item]) onChange({ seedSpacing: { ...base.seedSpacing, [item]: meters } });
+                    else event.target.value = numText(base.seedSpacing[item]);
+                  }}
+                />
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
         {editing ? (
           <label className="ml-auto cursor-pointer rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-bold text-emerald-800">
             Carregar sementes da planilha
@@ -131,12 +185,16 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
 
       {view === "cotacoes" ? (
         <QuotesView
-          analysis={analysis.filter((row) => cultureOk(row.culture) && matches(row.variety, row.supplier))}
+          analysis={analysis.filter((row) => cultureOk(row.culture) && matches(row.variety, row.supplier) && (!planning || isPlanned(row.culture, row.variety) === (planning === "sim")))}
+          catalogRate={(variety) => catalogEntry(base.varieties, variety)?.seedsPerMeter ?? null}
+          isPlanned={isPlanned}
           editing={editing}
-          onAdd={() => onChange({ seedQuotes: [...quotes, { id: newId("cotacao"), culture: culture || "SOJA", variety: "", supplier: "", status: "COTAÇÃO", seedsPerMeter: null, seedsPerBag: defaultSeedsPerBag[culture || "SOJA"], bagPrice: null, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "" }] })}
+          onAdd={() => onChange({ seedQuotes: [...quotes, { id: newId("cotacao"), culture: culture || "SOJA", variety: "", supplier: "", status: "COTAÇÃO", seedsPerMeter: null, seedsPerBag: defaultSeedsPerBag[culture || "SOJA"], currency: "BRL", bagPrice: null, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "" }] })}
           onRemove={(id) => onChange({ seedQuotes: quotes.filter((row) => row.id !== id) })}
           rate={monthlyRate}
           setQuote={setQuote}
+          spacing={base.seedSpacing}
+          coverage={(row) => quoteCoverage(row, distribution, summary, base.varieties, base.seedSpacing)}
         />
       ) : null}
 
@@ -162,7 +220,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
           editing={editing}
           onAdd={() => onChange({ seedLeftovers: [...leftovers, { id: newId("sobra"), nucleus: nucleus || "", variety: "", kg: null, seedsPerMeter: null, thousandSeedWeight: defaultThousandSeedWeight, status: "Informada", note: "" }] })}
           onRemove={(id) => onChange({ seedLeftovers: leftovers.filter((row) => row.id !== id) })}
-          rows={leftovers.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.nucleus) && (!culture || !row.variety || leftoverEstimate(row, base.varieties).culture === culture))}
+          rows={leftovers.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.nucleus) && (!culture || !row.variety || leftoverEstimate(row, base.varieties, base.seedSpacing).culture === culture))}
           setLeftover={setLeftover}
         />
       ) : null}
@@ -175,19 +233,58 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
 
 // ------------------------------------------------------------- cotações
 
-function QuotesView({ analysis, editing, onAdd, onRemove, rate, setQuote }: { analysis: ReturnType<typeof analyzeQuotes>; editing: boolean; onAdd: () => void; onRemove: (id: string) => void; rate: number; setQuote: (id: string, changes: Partial<SeedQuote>) => void }) {
+// Colunas que o usuário liga e desliga na tabela de cotações (fica salvo no navegador).
+type OptionalColumn = "semM" | "semHa" | "haBag" | "plannedArea" | "closedArea" | "missingArea" | "missingBags" | "totalValue";
+const hectares = (value: number | null) => (value === null ? "—" : `${decimal.format(value)} ha`);
+const optionalColumns: { key: OptionalColumn; label: string; help: string; show: (info: QuoteCoverage) => string }[] = [
+  { key: "semM", label: "Sem/m", help: "Sementes por metro (da cotação ou do catálogo)", show: () => "" },
+  { key: "semHa", label: "Sem/ha", help: "Sementes por hectare pelo espaçamento configurado", show: (info) => (info.seedsPerHa === null ? "—" : integer.format(info.seedsPerHa)) },
+  { key: "haBag", label: "Ha/sc", help: "Hectares que um bag/saco da cotação planta", show: (info) => (info.haPerBag === null ? "—" : decimal.format(info.haPerBag)) },
+  { key: "plannedArea", label: "Área planejada", help: "Área da variedade na base de talhões", show: (info) => hectares(info.plannedArea || null) },
+  { key: "closedArea", label: "Área fechada", help: "Área coberta pelos fechamentos da variedade", show: (info) => hectares(info.closedArea) },
+  { key: "missingArea", label: "Falta comprar (área)", help: "Área planejada ainda sem fechamento (sem a semente própria)", show: (info) => hectares(info.missingArea) },
+  { key: "missingBags", label: "Falta comprar (sc/bag)", help: "O que falta, na embalagem desta cotação", show: (info) => (info.missingBags === null ? "—" : integer.format(info.missingBags)) },
+  { key: "totalValue", label: "Valor total", help: "Falta comprar × custo do bag desta cotação (R$)", show: (info) => fmtMoney(info.totalValue) },
+];
+const shownColumnsKey = "agronexus.sementes.colunas";
+function readShownColumns(): OptionalColumn[] {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(shownColumnsKey) || "null");
+    if (Array.isArray(saved)) return saved.filter((item): item is OptionalColumn => optionalColumns.some((column) => column.key === item));
+  } catch { /* sem armazenamento local */ }
+  return ["semM"];
+}
+
+// Marca se a variedade tem área planejada na base de talhões.
+function PlanFlag({ planned }: { planned: boolean }) {
+  return planned ? (
+    <span className="mt-0.5 block w-fit rounded bg-emerald-100 px-1 text-[10px] font-bold text-emerald-800">planejada</span>
+  ) : (
+    <span className="mt-0.5 block w-fit rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800">sem planejamento</span>
+  );
+}
+
+function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd, onRemove, rate, setQuote, spacing }: { analysis: ReturnType<typeof analyzeQuotes>; catalogRate: (variety: string) => number | null; coverage: (row: ReturnType<typeof analyzeQuotes>[number]) => QuoteCoverage; isPlanned: (culture: string, variety: string) => boolean; editing: boolean; spacing: SeedData["seedSpacing"]; onAdd: () => void; onRemove: (id: string) => void; rate: number; setQuote: (id: string, changes: Partial<SeedQuote>) => void }) {
   const groups = new Map<string, typeof analysis>();
   for (const row of analysis) {
     const key = plainName(row.variety) || row.id;
     groups.set(key, [...(groups.get(key) || []), row]);
   }
+  const [shown, setShown] = useState<OptionalColumn[]>(() => readShownColumns());
+  const toggle = (column: OptionalColumn) => {
+    const next = shown.includes(column) ? shown.filter((item) => item !== column) : [...shown, column];
+    setShown(next);
+    try { window.localStorage.setItem(shownColumnsKey, JSON.stringify(next)); } catch { /* sem armazenamento local */ }
+  };
+  const extras = optionalColumns.filter((column) => column.key !== "semM" && shown.includes(column.key));
+  const showRate = editing || shown.includes("semM");
   const best = [...groups.values()]
-    .map((rows) => ({ variety: rows[0].variety, count: rows.length, cheapest: rows.find((row) => row.cheapest), best: rows.find((row) => row.best) }))
+    .map((rows) => ({ variety: rows[0].variety, planned: isPlanned(rows[0].culture, rows[0].variety), count: rows.length, cheapest: rows.find((row) => row.cheapest), best: rows.find((row) => row.best) }))
     .sort((a, b) => a.variety.localeCompare(b.variety, "pt-BR"));
   return (
     <div className="mt-3 space-y-4">
       <p className="text-xs text-slate-500">
-        <strong>Mais barato</strong>: menor custo total do bag (valor + frete quando FOB). <strong>Compensa mais</strong>: menor custo trazido a hoje pela taxa de {decimal.format(rate * 100)}% a.m. — vencimento mais longo pesa a favor. Custo/ha usa o sem/m da cotação (ou do catálogo) e espaçamento de 0,45 m na soja e 0,90 m no algodão; no milho, a população por hectare. Algodão e milho são cotados por saco.
+        <strong>Mais barato</strong>: menor custo total do bag (valor + frete quando FOB). <strong>Compensa mais</strong>: menor custo trazido a hoje pela taxa de {decimal.format(rate * 100)}% a.m. — vencimento mais longo pesa a favor. Cotação em dólar (valor e frete) é convertida pelo dólar informado; custos sempre em reais. Custo/ha usa o sem/m da cotação (ou do catálogo) e o espaçamento configurado (soja {decimal.format(spacing.SOJA)} m, algodão {decimal.format(spacing.ALGODÃO)} m); no milho, a população por hectare. Algodão e milho são cotados por saco.
       </p>
       {!editing ? (
         <div className="overflow-auto rounded-xl border border-slate-200">
@@ -195,8 +292,8 @@ function QuotesView({ analysis, editing, onAdd, onRemove, rate, setQuote }: { an
             <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade", "Cotações", "Mais barato", "Custo bag", "Compensa mais", "Custo hoje", "Custo/ha"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {best.map((row) => (
-                <tr key={row.variety}>
-                  <td className={`${td} font-medium`}>{row.variety}</td>
+                <tr className={row.planned ? undefined : "bg-amber-50/50"} key={row.variety}>
+                  <td className={`${td} border-l-4 font-medium ${row.planned ? "border-l-emerald-500" : "border-l-amber-400"}`}>{row.variety}<PlanFlag planned={row.planned} /></td>
                   <td className={num}>{row.count}</td>
                   <td className={td}>{row.cheapest?.supplier || <span className="text-slate-400">sem preço completo</span>}</td>
                   <td className={num}>{fmtMoney(row.cheapest?.totalBag ?? null)}</td>
@@ -210,31 +307,41 @@ function QuotesView({ analysis, editing, onAdd, onRemove, rate, setQuote }: { an
           </table>
         </div>
       ) : null}
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="font-semibold text-slate-600">Colunas opcionais:</span>
+        {optionalColumns.map((column) => (
+          <button aria-pressed={shown.includes(column.key)} className={`rounded-full border px-2 py-0.5 ${shown.includes(column.key) ? "border-emerald-700 bg-emerald-50 font-semibold text-emerald-800" : "border-slate-300 text-slate-600"}`} key={column.key} onClick={() => toggle(column.key)} title={column.help} type="button">
+            {column.label}
+          </button>
+        ))}
+      </div>
       <div className="max-h-[640px] overflow-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[1250px] text-sm">
-          <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade", "Fornecedor", "Status", "Sem/m", "Valor bag", "Frete", "Frete/bag", "Custo bag", "Custo/ha", "1º venc.", "Custo hoje", "Local", ""].map((head, index) => <th className={th} key={`${head}-${index}`}>{head}</th>)}</tr></thead>
+          <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade", "Fornecedor", "Status", ...(showRate ? ["Sem/m"] : []), "Moeda", "Valor bag", "Frete", "Frete/bag", "Custo bag (R$)", "Custo/ha", "1º venc.", "Custo hoje", ...extras.map((column) => column.label), "Local", ""].map((head, index) => <th className={th} key={`${head}-${index}`}>{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {[...groups.values()].flat().map((row) => (
-              <tr className={row.best ? "bg-emerald-50/60" : undefined} key={row.id}>
+              <tr className={row.best ? "bg-emerald-50/60" : !isPlanned(row.culture, row.variety) ? "bg-amber-50/50" : undefined} key={row.id}>
                 {editing ? (
                   <>
-                    <td className="px-1 py-0.5"><input aria-label="Variedade" className={input} list="sementes-variedades" onChange={(event) => setQuote(row.id, { variety: event.target.value })} value={row.variety} /></td>
+                    <td className={`border-l-4 px-1 py-0.5 ${isPlanned(row.culture, row.variety) ? "border-l-emerald-500" : "border-l-amber-400"}`}><input aria-label="Variedade" className={input} list="sementes-variedades" onChange={(event) => setQuote(row.id, { variety: event.target.value })} value={row.variety} />{row.variety ? <PlanFlag planned={isPlanned(row.culture, row.variety)} /> : null}</td>
                     <td className="px-1 py-0.5"><input aria-label="Fornecedor" className={input} onChange={(event) => setQuote(row.id, { supplier: event.target.value })} value={row.supplier} /></td>
                     <td className="px-1 py-0.5"><select aria-label="Status" className={input} onChange={(event) => setQuote(row.id, { status: event.target.value })} value={row.status}>{["COTAÇÃO", "FECHADO", row.status].filter((v, i, list) => list.indexOf(v) === i).map((item) => <option key={item} value={item}>{item || "—"}</option>)}</select></td>
-                    <td className="px-1 py-0.5"><input aria-label="Sementes por metro" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setQuote(row.id, { seedsPerMeter: numberOrNull(event.target.value) })} value={numText(row.seedsPerMeter)} /></td>
+                    <td className="px-1 py-0.5"><input aria-label="Sementes por metro" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setQuote(row.id, { seedsPerMeter: numberOrNull(event.target.value) })} placeholder={catalogRate(row.variety) ? `${numText(catalogRate(row.variety))} (catálogo)` : ""} value={numText(row.seedsPerMeter)} /></td>
+                    <td className="px-1 py-0.5"><select aria-label="Moeda" className={input} onChange={(event) => setQuote(row.id, { currency: event.target.value })} value={row.currency}><option value="BRL">R$</option><option value="USD">US$</option></select></td>
                     <td className="px-1 py-0.5"><input aria-label="Valor do bag" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setQuote(row.id, { bagPrice: numberOrNull(event.target.value) })} value={numText(row.bagPrice)} /></td>
                     <td className="px-1 py-0.5"><select aria-label="Frete" className={input} onChange={(event) => setQuote(row.id, { freight: event.target.value })} value={row.freight}><option value="">—</option><option>CIF</option><option>FOB</option></select></td>
                     <td className="px-1 py-0.5"><input aria-label="Frete por bag" className={`${input} text-right`} disabled={row.freight !== "FOB"} inputMode="decimal" onChange={(event) => setQuote(row.id, { freightPerBag: numberOrNull(event.target.value) })} value={numText(row.freightPerBag)} /></td>
                   </>
                 ) : (
                   <>
-                    <td className={`${td} font-medium`}>{row.variety}</td>
+                    <td className={`${td} border-l-4 font-medium ${isPlanned(row.culture, row.variety) ? "border-l-emerald-500" : "border-l-amber-400"}`}>{row.variety}<PlanFlag planned={isPlanned(row.culture, row.variety)} /></td>
                     <td className={td}>{row.supplier}{row.note ? <span className="block text-[11px] text-slate-500">{row.note}</span> : null}</td>
                     <td className={td}>{row.status || "—"}</td>
-                    <td className={num}>{row.rate === null ? "—" : decimal.format(row.rate)}</td>
-                    <td className={num}>{fmtMoney(row.bagPrice)}</td>
+                    {showRate ? <td className={num}>{row.rate === null ? "—" : decimal.format(row.rate)}</td> : null}
+                    <td className={td}>{row.currency === "USD" ? "US$" : "R$"}</td>
+                    <td className={num}>{fmtIn(row.bagPrice, row.currency)}</td>
                     <td className={td}>{row.freight || "—"}</td>
-                    <td className={num}>{row.freight === "FOB" ? fmtMoney(row.freightPerBag) : "—"}</td>
+                    <td className={num}>{row.freight === "FOB" ? fmtIn(row.freightPerBag, row.currency) : "—"}</td>
                   </>
                 )}
                 <td className={num}>
@@ -248,6 +355,7 @@ function QuotesView({ analysis, editing, onAdd, onRemove, rate, setQuote }: { an
                   {row.best ? <span className="ml-1 rounded bg-emerald-100 px-1 text-[10px] font-bold text-emerald-800">compensa mais</span> : null}
                   {row.missing ? <span className="block text-[10px] font-semibold text-amber-700">{row.missing}</span> : null}
                 </td>
+                {extras.length ? (() => { const info = coverage(row); return extras.map((column) => <td className={num} key={column.key}>{column.show(info)}</td>); })() : null}
                 {editing ? <td className="px-1 py-0.5"><input aria-label="Local de retirada" className={input} onChange={(event) => setQuote(row.id, { pickup: event.target.value })} value={row.pickup} /></td> : <td className={`${td} text-xs text-slate-600`}>{row.pickup || "—"}</td>}
                 <td className="px-1">{editing ? <button aria-label={`Remover cotação ${row.supplier}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => onRemove(row.id)} type="button">×</button> : null}</td>
               </tr>
@@ -449,7 +557,7 @@ function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, s
 // ------------------------------------------------------------- sobras
 
 function LeftoversView({ base, editing, onAdd, onRemove, rows, setLeftover }: { base: PlotBase; editing: boolean; onAdd: () => void; onRemove: (id: string) => void; rows: SeedLeftover[]; setLeftover: (id: string, changes: Partial<SeedLeftover>) => void }) {
-  const estimates = rows.map((row) => ({ row, estimate: leftoverEstimate(row, base.varieties) }));
+  const estimates = rows.map((row) => ({ row, estimate: leftoverEstimate(row, base.varieties, base.seedSpacing) }));
   const totals = estimates.reduce((sum, { row, estimate }) => ({ kg: sum.kg + (row.kg || 0), ha: sum.ha + (estimate.hectares || 0), bags: sum.bags + estimate.bags }), { kg: 0, ha: 0, bags: 0 });
   const pending = rows.filter((row) => /CONFIRMAR/i.test(row.status)).length;
   const cards: [string, string][] = [
