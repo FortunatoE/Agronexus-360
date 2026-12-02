@@ -89,7 +89,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
     const sheets = book.SheetNames.map((name) => ({ name, rows: XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[name], { header: 1, raw: true, defval: null }) }));
     const parsed = parseSeedWorkbook(sheets);
     if (!parsed.found.length) {
-      setNotice("Nenhuma aba de sementes encontrada (cotação, fechamento ou sobra de semente de soja).");
+      setNotice("Nenhuma aba de sementes encontrada (SEM SOJA / SEM ALG / SEM MILHO: cotação, fechamento ou sobra de semente).");
       return;
     }
     const changes: Partial<SeedData> = {};
@@ -116,7 +116,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
       </div>
 
       <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="grid gap-1 text-xs font-semibold">Cultura<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setCulture(event.target.value)} value={culture}><option value="SOJA">Soja</option><option value="ALGODÃO">Algodão</option><option value="">Todas</option></select></label>
+        <label className="grid gap-1 text-xs font-semibold">Cultura<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setCulture(event.target.value)} value={culture}><option value="SOJA">Soja</option><option value="ALGODÃO">Algodão</option><option value="MILHO">Milho</option><option value="">Todas</option></select></label>
         {view !== "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Núcleo<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setNucleus(event.target.value)} value={nucleus}><option value="">Todos</option>{nuclei.map((item) => <option key={item}>{item}</option>)}</select></label> : null}
         <label className="grid gap-1 text-xs font-semibold">Variedade ou fornecedor<input className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setSearch(event.target.value)} placeholder="Digite para filtrar" value={search} /></label>
         {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Taxa (% a.m.)<input className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" inputMode="decimal" onChange={(event) => setRate(event.target.value)} value={rate} /></label> : null}
@@ -133,7 +133,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
         <QuotesView
           analysis={analysis.filter((row) => cultureOk(row.culture) && matches(row.variety, row.supplier))}
           editing={editing}
-          onAdd={() => onChange({ seedQuotes: [...quotes, { id: newId("cotacao"), variety: "", supplier: "", status: "COTAÇÃO", seedsPerMeter: null, seedsPerBag: defaultSeedsPerBag.SOJA, bagPrice: null, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "" }] })}
+          onAdd={() => onChange({ seedQuotes: [...quotes, { id: newId("cotacao"), culture: culture || "SOJA", variety: "", supplier: "", status: "COTAÇÃO", seedsPerMeter: null, seedsPerBag: defaultSeedsPerBag[culture || "SOJA"], bagPrice: null, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "" }] })}
           onRemove={(id) => onChange({ seedQuotes: quotes.filter((row) => row.id !== id) })}
           rate={monthlyRate}
           setQuote={setQuote}
@@ -144,11 +144,11 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
 
       {view === "fechamentos" ? (
         <ClosingsView
-          closings={closings.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.supplier))}
+          closings={closings.filter((row) => (!culture || (row.culture || "SOJA") === culture) && (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.supplier))}
           editing={editing}
           expanded={expanded}
           nucleus={nucleus}
-          onAdd={() => onChange({ seedClosings: [...closings, { id: newId("fechamento"), supplier: "", order: "", nucleus: nucleus || "", variety: "", bags: 0, delivered: null, seedsPerBag: defaultSeedsPerBag.SOJA, bagPrice: null, freight: "CIF", dueDate: "", delivery: "", pickup: "", seller: "" }] })}
+          onAdd={() => onChange({ seedClosings: [...closings, { id: newId("fechamento"), culture: culture || "SOJA", supplier: "", order: "", nucleus: nucleus || "", variety: "", bags: 0, delivered: null, seedsPerBag: defaultSeedsPerBag[culture || "SOJA"], bagPrice: null, freight: "CIF", dueDate: "", delivery: "", pickup: "", seller: "" }] })}
           onRemove={(id) => onChange({ seedClosings: closings.filter((row) => row.id !== id) })}
           setClosing={setClosing}
           summary={summary.filter((row) => cultureOk(row.culture) && matches(row.variety) && (!nucleus || row.nuclei.some((item) => item.nucleus === nucleus)))}
@@ -187,7 +187,7 @@ function QuotesView({ analysis, editing, onAdd, onRemove, rate, setQuote }: { an
   return (
     <div className="mt-3 space-y-4">
       <p className="text-xs text-slate-500">
-        <strong>Mais barato</strong>: menor custo total do bag (valor + frete quando FOB). <strong>Compensa mais</strong>: menor custo trazido a hoje pela taxa de {decimal.format(rate * 100)}% a.m. — vencimento mais longo pesa a favor. Custo/ha usa o sem/m da cotação (ou do catálogo) e espaçamento de 0,45 m na soja e 0,90 m no algodão.
+        <strong>Mais barato</strong>: menor custo total do bag (valor + frete quando FOB). <strong>Compensa mais</strong>: menor custo trazido a hoje pela taxa de {decimal.format(rate * 100)}% a.m. — vencimento mais longo pesa a favor. Custo/ha usa o sem/m da cotação (ou do catálogo) e espaçamento de 0,45 m na soja e 0,90 m no algodão; no milho, a população por hectare. Algodão e milho são cotados por saco.
       </p>
       {!editing ? (
         <div className="overflow-auto rounded-xl border border-slate-200">
@@ -229,7 +229,7 @@ function QuotesView({ analysis, editing, onAdd, onRemove, rate, setQuote }: { an
                 ) : (
                   <>
                     <td className={`${td} font-medium`}>{row.variety}</td>
-                    <td className={td}>{row.supplier}</td>
+                    <td className={td}>{row.supplier}{row.note ? <span className="block text-[11px] text-slate-500">{row.note}</span> : null}</td>
                     <td className={td}>{row.status || "—"}</td>
                     <td className={num}>{row.rate === null ? "—" : decimal.format(row.rate)}</td>
                     <td className={num}>{fmtMoney(row.bagPrice)}</td>
@@ -269,11 +269,11 @@ function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; r
   const missingRate = rows.filter((row) => !row.seedsPerMeter);
   return (
     <div className="mt-3 space-y-2">
-      <p className="text-xs text-slate-500">Bags = área × sementes/ha ÷ sementes por bag (soja 5 milhões, algodão 200 mil). Soja usa o sem/m do talhão; algodão usa o catálogo e desconta a área de semente própria (SEM. BE) dos bags a comprar.</p>
-      {missingRate.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Sem sem/m (não entram nos bags): {missingRate.map((row) => `${row.variety} · ${row.nucleus}`).join("; ")}.</p> : null}
+      <p className="text-xs text-slate-500">Bags/sacos = área × sementes/ha ÷ sementes por embalagem (soja 5 milhões, algodão 200 mil, milho 60 mil). Soja usa o sem/m do talhão; algodão usa o catálogo e desconta a área de semente própria (SEM. BE) do que precisa ser comprado; milho usa a população do talhão (POP.) ou do catálogo.</p>
+      {missingRate.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Sem sem/m ou população (não entram nos bags): {missingRate.map((row) => `${row.variety} · ${row.nucleus}`).join("; ")}.</p> : null}
       <div className="overflow-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[820px] text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Área (ha)", "Semente própria (ha)", "Sem/m", "Bags", "Bags a comprar"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Área (ha)", "Semente própria (ha)", "Sem/m ou pop.", "Bags/sacos", "A comprar"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {[...groups.entries()].map(([key, list]) => {
               const sum = list.reduce((acc, row) => ({ area: acc.area + row.area, own: acc.own + row.ownSeedArea, bags: acc.bags + row.bags, buy: acc.buy + row.bagsToBuy }), { area: 0, own: 0, bags: 0, buy: 0 });

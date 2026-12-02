@@ -6,8 +6,14 @@ var rowSpacing = {
 };
 var defaultSeedsPerBag = {
 	SOJA: 5e6,
-	ALGODÃO: 2e5
+	ALGODÃO: 2e5,
+	MILHO: 6e4
 };
+var seedCultures = [
+	"SOJA",
+	"ALGODÃO",
+	"MILHO"
+];
 var defaultThousandSeedWeight = 170;
 var clean = (value, max = 80) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 var plainName = (value) => clean(value).normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
@@ -31,15 +37,20 @@ function seedsPerBagOf(value, fallback = defaultSeedsPerBag.SOJA) {
 	if (!match) return fallback;
 	return Number(match[1]) * (match[2] === "K" ? 1e3 : 1e6);
 }
+var cultureOf = (value) => {
+	const text = plainName(value);
+	return text.startsWith("ALG") ? "ALGODÃO" : text.startsWith("MILHO") ? "MILHO" : text.startsWith("SOJA") ? "SOJA" : "";
+};
 var freightOf = (value) => plainName(value).startsWith("FOB") ? "FOB" : plainName(value).startsWith("CIF") ? "CIF" : "";
 function normalizeQuote(input, index = 0) {
 	return {
 		id: clean(input.id, 60) || `cotacao-${index}`,
+		culture: cultureOf(input.culture),
 		variety: clean(input.variety),
 		supplier: clean(input.supplier, 60),
 		status: clean(input.status, 30).toLocaleUpperCase("pt-BR"),
 		seedsPerMeter: number(input.seedsPerMeter) || null,
-		seedsPerBag: seedsPerBagOf(input.seedsPerBag),
+		seedsPerBag: seedsPerBagOf(input.seedsPerBag, defaultSeedsPerBag[cultureOf(input.culture) || "SOJA"]),
 		bagPrice: number(input.bagPrice) || null,
 		freight: freightOf(input.freight),
 		freightPerBag: number(input.freightPerBag),
@@ -51,13 +62,14 @@ function normalizeQuote(input, index = 0) {
 function normalizeClosing(input, index = 0) {
 	return {
 		id: clean(input.id, 60) || `fechamento-${index}`,
+		culture: cultureOf(input.culture),
 		supplier: clean(input.supplier, 60),
 		order: clean(input.order, 20),
 		nucleus: clean(input.nucleus, 40),
 		variety: clean(input.variety),
 		bags: number(input.bags) ?? 0,
 		delivered: number(input.delivered),
-		seedsPerBag: seedsPerBagOf(input.seedsPerBag),
+		seedsPerBag: seedsPerBagOf(input.seedsPerBag, defaultSeedsPerBag[cultureOf(input.culture) || "SOJA"]),
 		bagPrice: number(input.bagPrice) || null,
 		freight: freightOf(input.freight),
 		dueDate: date(input.dueDate),
@@ -95,7 +107,7 @@ function normalizeSeedData(value) {
 	};
 }
 var round = (value) => Math.round(value * 100) / 100;
-var seedsPerHectare = (seedsPerMeter, culture = "SOJA") => seedsPerMeter ? seedsPerMeter / (rowSpacing[culture] ?? rowSpacing.SOJA) * 1e4 : 0;
+var seedsPerHectare = (rate, culture = "SOJA") => !rate ? 0 : culture === "MILHO" ? rate : rate / (rowSpacing[culture] ?? rowSpacing.SOJA) * 1e4;
 function canonicalVariety(varieties, name) {
 	const key = plainName(name);
 	return varieties.find((variety) => plainName(variety.name) === key || variety.nameBJ && plainName(variety.nameBJ) === key)?.name || clean(name);
@@ -104,7 +116,7 @@ var catalogEntry = (varieties, name) => {
 	const key = plainName(canonicalVariety(varieties, name));
 	return varieties.find((variety) => plainName(variety.name) === key);
 };
-var cultureOfVariety = (varieties, name) => catalogEntry(varieties, name)?.culture === "ALGODÃO" ? "ALGODÃO" : "SOJA";
+var cultureOfVariety = (varieties, name) => cultureOf(catalogEntry(varieties, name)?.culture) || "SOJA";
 function seedDistribution(plots, varieties) {
 	const rows = /* @__PURE__ */ new Map();
 	const add = (culture, name, plot, rate) => {
@@ -136,12 +148,13 @@ function seedDistribution(plots, varieties) {
 	for (const plot of plots) {
 		if (plot.soy) add("SOJA", plot.soy, plot, plot.seedsPerMeter ?? catalogEntry(varieties, plot.soy)?.seedsPerMeter ?? null);
 		if (plot.safrinha && /ALGOD/i.test(plot.system)) add("ALGODÃO", plot.safrinha, plot, catalogEntry(varieties, plot.safrinha)?.seedsPerMeter ?? null);
+		else if (plot.safrinha && /MILHO/i.test(plot.system)) add("MILHO", plot.safrinha, plot, plot.population ?? catalogEntry(varieties, plot.safrinha)?.seedsPerMeter ?? null);
 	}
 	return [...rows.values()].map(({ seeds, seedsToBuy, rates, ...row }) => ({
 		...row,
 		area: round(row.area),
 		ownSeedArea: round(row.ownSeedArea),
-		seedsPerMeter: rates.size === 1 ? [...rates][0] : rates.size && row.area ? round(seeds / row.area / 1e4 * (rowSpacing[row.culture] ?? .45)) : null,
+		seedsPerMeter: rates.size === 1 ? [...rates][0] : rates.size && row.area ? round(row.culture === "MILHO" ? seeds / row.area : seeds / row.area / 1e4 * (rowSpacing[row.culture] ?? .45)) : null,
 		bags: round(seeds / row.seedsPerBag),
 		bagsToBuy: round(seedsToBuy / row.seedsPerBag)
 	})).sort((a, b) => a.culture.localeCompare(b.culture) || a.variety.localeCompare(b.variety, "pt-BR") || a.nucleus.localeCompare(b.nucleus));
@@ -170,7 +183,8 @@ function closingSummary(distribution, closings, varieties) {
 	}
 	for (const closing of closings) {
 		const variety = canonicalVariety(varieties, closing.variety);
-		const group = ensure(distribution.find((row) => plainName(row.variety) === plainName(variety))?.culture || cultureOfVariety(varieties, variety), variety);
+		const planned = distribution.find((row) => plainName(row.variety) === plainName(variety));
+		const group = ensure(closing.culture || planned?.culture || cultureOfVariety(varieties, variety), variety);
 		const bags = closing.bags * closing.seedsPerBag / (defaultSeedsPerBag[group.culture] ?? closing.seedsPerBag);
 		const nucleus = group.nuclei.get(closing.nucleus) || {
 			planned: 0,
@@ -205,7 +219,7 @@ function closingSummary(distribution, closings, varieties) {
 }
 function analyzeQuotes(quotes, varieties, monthlyRate, reference) {
 	const rows = quotes.map((quote) => {
-		const culture = cultureOfVariety(varieties, quote.variety);
+		const culture = quote.culture || cultureOfVariety(varieties, quote.variety);
 		const rate = quote.seedsPerMeter ?? catalogEntry(varieties, quote.variety)?.seedsPerMeter ?? null;
 		const freightMissing = quote.freight === "FOB" && quote.freightPerBag === null;
 		const totalBag = quote.bagPrice === null || freightMissing ? null : quote.bagPrice + (quote.freight === "FOB" ? quote.freightPerBag || 0 : 0);
@@ -227,7 +241,7 @@ function analyzeQuotes(quotes, varieties, monthlyRate, reference) {
 	});
 	const byVariety = /* @__PURE__ */ new Map();
 	for (const row of rows) {
-		const key = plainName(canonicalVariety(varieties, row.variety));
+		const key = `${row.culture}|${plainName(canonicalVariety(varieties, row.variety))}`;
 		byVariety.set(key, [...byVariety.get(key) || [], row]);
 	}
 	for (const list of byVariety.values()) {
@@ -267,30 +281,40 @@ function columns(header) {
 }
 var at = (row, index) => index >= 0 && Array.isArray(row) ? row[index] : void 0;
 var filled = (value) => String(value ?? "").trim() ? value : void 0;
-function parseQuoteSheet(rows) {
+var culturePrefix = {
+	SOJA: "soja",
+	ALGODÃO: "alg",
+	MILHO: "milho"
+};
+function parseQuoteSheet(rows, culture = "SOJA") {
 	const start = headerIndex(rows, ["VARIEDADE", "FORNECEDOR"]);
 	if (start < 0) return [];
 	const header = rows[start];
 	const col = columns(header);
-	const due = header.findIndex((cell) => /^1.*VENC$/.test(plainName(cell)));
+	const due = header.findIndex((cell) => /^(1.*)?VENC$/.test(plainName(cell)));
 	return rows.slice(start + 1).map((row, index) => normalizeQuote({
+		id: `cotacao-${culturePrefix[culture] || "x"}-${index}`,
+		culture,
 		variety: at(row, col("VARIEDADE")),
 		supplier: at(row, col("FORNECEDOR")),
 		status: at(row, col("STATUS")),
-		seedsPerMeter: at(row, col("SEM / M", "SEM/M")),
-		seedsPerBag: filled(at(row, col("QTD BAG"))) ?? at(row, col("TIPO")),
-		bagPrice: at(row, col("VALOR BAG")),
+		seedsPerMeter: culture === "MILHO" ? at(row, col("POPULACAO", "SEM / HA")) : at(row, col("SEM / M", "SEM/M")),
+		seedsPerBag: filled(at(row, col("QTD BAG", "QTD EMB"))) ?? at(row, col("TIPO")),
+		bagPrice: at(row, col("VALOR BAG", "VALOR SC")),
 		freight: at(row, col("FRETE")),
-		freightPerBag: at(row, col("FRETE / BAG")),
+		freightPerBag: at(row, col("FRETE / BAG", "FRETE / SC")),
 		dueDate: at(row, due),
-		pickup: filled(at(row, col("LOCAL RETIRADA"))) ?? at(row, col("LOGISTICA"))
+		pickup: filled(at(row, col("LOCAL RETIRADA"))) ?? at(row, col("LOGISTICA")),
+		note: [at(row, col("TS")), at(row, col("TRATAMENTO"))].map((value) => clean(value, 60)).filter(Boolean).join(" · ")
 	}, index)).filter((quote) => quote.variety && quote.supplier && quote.bagPrice);
 }
-function parseClosingSheet(rows) {
+function parseClosingSheet(rows, culture = "SOJA") {
 	const start = headerIndex(rows, ["FORNECEDOR", "QTD. BAG"]);
 	if (start < 0) return [];
 	const col = columns(rows[start]);
 	return rows.slice(start + 1).map((row, index) => normalizeClosing({
+		id: `fechamento-${culturePrefix[culture] || "x"}-${index}`,
+		culture,
 		supplier: at(row, col("FORNECEDOR")),
 		order: at(row, col("PEDIDOS", "PEDIDO")),
 		nucleus: at(row, col("UNIDADES", "NUCLEO")),
@@ -307,13 +331,11 @@ function parseClosingSheet(rows) {
 	}, index)).filter((closing) => closing.variety && closing.bags > 0);
 }
 function parseLeftoverSheet(rows) {
-	const start = headerIndex(rows, [
-		"NUCLEO",
-		"VARIEDADE",
-		"KG"
-	]);
+	const start = headerIndex(rows, ["NUCLEO", "KG"]);
 	if (start < 0) return [];
-	const col = columns(rows[start]);
+	const header = rows[start];
+	const col = columns(header);
+	const varietyCol = col("VARIEDADE") >= 0 ? col("VARIEDADE") : header.findIndex((cell) => /^(SOJA|ALGODAO|MILHO)\b/.test(plainName(cell)));
 	return rows.slice(start + 1).map((row, index) => {
 		const kg = number(at(row, col("KG")));
 		const hectares = number(at(row, col("HECTARES")));
@@ -322,31 +344,52 @@ function parseLeftoverSheet(rows) {
 		const note = clean(at(row, col("OBSERVACAO")), 160);
 		const pending = /FALTA CONFIRMAR|NAO FINALIZ/.test(plainName(note));
 		return normalizeLeftover({
+			id: `sobra-${index}`,
 			nucleus: at(row, col("NUCLEO")),
-			variety: at(row, col("VARIEDADE")),
+			variety: at(row, varietyCol),
 			kg,
 			seedsPerMeter: at(row, col("SEM/M")),
 			thousandSeedWeight: weight,
 			status: pending ? "A confirmar" : kg ? "Informada" : "Sem sobra",
 			note
 		}, index);
-	}).filter((leftover) => leftover.nucleus);
+	}).filter((leftover) => leftover.nucleus && (leftover.kg || leftover.note || !leftover.variety));
 }
+var sheetCulture = (name) => /^SEM ALG/.test(name) ? "ALGODÃO" : /^SEM MILHO/.test(name) ? "MILHO" : /^SEM SOJA/.test(name) ? "SOJA" : "";
+var quoteKey = (quote) => [
+	quote.variety,
+	quote.supplier,
+	quote.note,
+	quote.bagPrice,
+	quote.freight,
+	quote.freightPerBag,
+	quote.dueDate
+].map(plainName).join("|");
 function parseSeedWorkbook(sheets) {
-	const pick = (test) => sheets.find((sheet) => test(plainName(sheet.name)));
-	const quotes = pick((name) => name.includes("SEM SOJA") && name.includes("COTACAO") && !name.includes("(2)"));
-	const closings = pick((name) => name.includes("SEM SOJA") && name.includes("FECHAMENTO"));
-	const leftovers = pick((name) => name.includes("SOBRA SEMENTE") && !name.startsWith("DIN"));
+	const named = sheets.map((sheet) => ({
+		...sheet,
+		key: plainName(sheet.name),
+		culture: sheetCulture(plainName(sheet.name))
+	}));
+	const quoteSheets = named.filter((sheet) => sheet.culture && sheet.key.includes("COTACAO") && !sheet.key.includes("(") && !sheet.key.includes("%"));
+	const closingSheets = named.filter((sheet) => sheet.culture && sheet.key.includes("FECHAMENTO"));
+	const leftovers = named.find((sheet) => sheet.key.includes("SOBRA SEMENTE") && !sheet.key.startsWith("DIN"));
+	const seen = /* @__PURE__ */ new Set();
 	return {
-		seedQuotes: quotes ? parseQuoteSheet(quotes.rows) : [],
-		seedClosings: closings ? parseClosingSheet(closings.rows) : [],
+		seedQuotes: quoteSheets.flatMap((sheet) => parseQuoteSheet(sheet.rows, sheet.culture)).filter((quote) => {
+			const key = quoteKey(quote);
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		}),
+		seedClosings: closingSheets.flatMap((sheet) => parseClosingSheet(sheet.rows, sheet.culture)),
 		seedLeftovers: leftovers ? parseLeftoverSheet(leftovers.rows) : [],
 		found: [
-			quotes,
-			closings,
-			leftovers
-		].filter((sheet) => Boolean(sheet)).map((sheet) => sheet.name)
+			...quoteSheets,
+			...closingSheets,
+			...leftovers ? [leftovers] : []
+		].map((sheet) => sheet.name)
 	};
 }
 //#endregion
-export { analyzeQuotes, canonicalVariety, closingSummary, defaultSeedsPerBag, defaultThousandSeedWeight, leftoverEstimate, normalizeClosing, normalizeLeftover, normalizeQuote, normalizeSeedData, parseClosingSheet, parseLeftoverSheet, parseQuoteSheet, parseSeedWorkbook, plainName, rowSpacing, seedDistribution, seedsPerBagOf, seedsPerHectare };
+export { analyzeQuotes, canonicalVariety, closingSummary, cultureOf, defaultSeedsPerBag, defaultThousandSeedWeight, leftoverEstimate, normalizeClosing, normalizeLeftover, normalizeQuote, normalizeSeedData, parseClosingSheet, parseLeftoverSheet, parseQuoteSheet, parseSeedWorkbook, plainName, rowSpacing, seedCultures, seedDistribution, seedsPerBagOf, seedsPerHectare };

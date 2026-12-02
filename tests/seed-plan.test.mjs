@@ -8,7 +8,7 @@ const varieties = [
   { name: "SOJA A", nameBJ: "SOJA A BJ", culture: "SOJA", seedsPerMeter: 15 },
   { name: "ALGO B", nameBJ: "", culture: "ALGODÃO", seedsPerMeter: 7 },
 ];
-const plot = (changes) => ({ nucleus: "NC-1", area: 100, system: "SOJA", soy: "", safrinha: "", seedsPerMeter: null, ownSeed: false, ...changes });
+const plot = (changes) => ({ nucleus: "NC-1", area: 100, system: "SOJA", soy: "", safrinha: "", seedsPerMeter: null, population: null, ownSeed: false, ...changes });
 
 test("bags por variedade e núcleo: soja 0,45 m e 5 milhões; algodão 0,90 m, 200 mil e sem semente própria", () => {
   const rows = seedDistribution([
@@ -78,6 +78,30 @@ test("planilha: lê cotação, fechamento e sobra pelos cabeçalhos", () => {
   assert.deepEqual([parsed.seedQuotes[0].variety, parsed.seedQuotes[0].freight, parsed.seedQuotes[0].dueDate, parsed.seedQuotes[0].pickup], ["SOJA A", "FOB", "2026-05-25", "NOVA MUTUM - MT"]);
   assert.deepEqual([parsed.seedClosings[0].variety, parsed.seedClosings[0].order, parsed.seedClosings[0].dueDate, parsed.seedClosings[0].bags], ["SOJA A", "4501", "2026-06-30", 70]);
   assert.deepEqual(parsed.seedLeftovers.map((row) => [row.nucleus, row.kg, row.thousandSeedWeight, row.status]), [["NC-1", 650, 170, "Informada"], ["NC-2", null, 170, "A confirmar"]]);
+});
+
+test("milho: população por hectare e sacos de 60 mil", () => {
+  const rows = seedDistribution([
+    plot({ system: "SOJA + MILHO", safrinha: "MILHO C", area: 120, population: 60000 }),
+    plot({ system: "SOJA + MILHO", safrinha: "MILHO C", area: 30 }),
+  ], [...varieties, { name: "MILHO C", nameBJ: "", culture: "MILHO", seedsPerMeter: 70000 }]);
+  const corn = rows.find((row) => row.culture === "MILHO");
+  // 120 ha × 60 mil + 30 ha × 70 mil (catálogo) = 9,3 milhões de sementes → 155 sacos.
+  assert.equal(corn.bags, 155);
+});
+
+test("planilha do algodão: saco com tratamento, aba repetida entra uma vez e sobra pelo cabeçalho da safra", () => {
+  const head = [null, "VARIEDADE", "FORNECEDOR", "STATUS", "SEM / M", "TIPO", "QTD EMB", "VALOR SC", "TS", "TRATAMENTO", "FRETE", "FRETE / SC", "VENC"];
+  const row = [null, "ALGO B", "F9", "COTAÇÃO", 7, "200K", 200000, 610, "Tratada", "BASF + Dynasty", "FOB", 12, new Date("2026-11-30T00:00:00Z")];
+  const parsed = parseSeedWorkbook([
+    { name: "SEM ALG - COTAÇÃO", rows: [head, row] },
+    { name: "SEM MILHO - COTAÇÃO", rows: [head, row] },
+    { name: "SEM SOJA -SOBRA SEMENTE", rows: [["NÚCLEO", "SOJA 26 / 27", "KG", "SEM/M"], ["NC-1", "SOJA A", 650, 14.5], ["NC-1", "SOJA A", null, null]] },
+  ]);
+  assert.equal(parsed.seedQuotes.length, 1, "cotação repetida na aba do milho fica de fora");
+  const quote = parsed.seedQuotes[0];
+  assert.deepEqual([quote.culture, quote.bagPrice, quote.freightPerBag, quote.note, quote.dueDate], ["ALGODÃO", 610, 12, "Tratada · BASF + Dynasty", "2026-11-30"]);
+  assert.deepEqual(parsed.seedLeftovers.map((r) => [r.variety, r.kg]), [["SOJA A", 650]], "linha sem kg nem observação é descartada");
 });
 
 test("a base guarda as listas de sementes e descarta linhas vazias", () => {

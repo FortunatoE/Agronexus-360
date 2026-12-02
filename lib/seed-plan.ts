@@ -5,6 +5,7 @@
 
 export type SeedQuote = {
   id: string;
+  culture: string; // SOJA, ALGODÃO ou MILHO; vazio = pelo catálogo
   variety: string;
   supplier: string;
   status: string;
@@ -20,6 +21,7 @@ export type SeedQuote = {
 
 export type SeedClosing = {
   id: string;
+  culture: string;
   supplier: string;
   order: string;
   nucleus: string;
@@ -50,8 +52,10 @@ export type SeedLeftover = {
 export type SeedData = { seedQuotes: SeedQuote[]; seedClosings: SeedClosing[]; seedLeftovers: SeedLeftover[] };
 
 // Espaçamento entre linhas (m) e sementes por bag padrão de cada cultura.
+// Milho não usa espaçamento: a taxa já é população (sementes/ha).
 export const rowSpacing: Record<string, number> = { SOJA: 0.45, ALGODÃO: 0.9 };
-export const defaultSeedsPerBag: Record<string, number> = { SOJA: 5_000_000, ALGODÃO: 200_000 };
+export const defaultSeedsPerBag: Record<string, number> = { SOJA: 5_000_000, ALGODÃO: 200_000, MILHO: 60_000 };
+export const seedCultures = ["SOJA", "ALGODÃO", "MILHO"];
 export const defaultThousandSeedWeight = 170;
 
 const clean = (value: unknown, max = 80) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -78,16 +82,21 @@ export function seedsPerBagOf(value: unknown, fallback = defaultSeedsPerBag.SOJA
   if (!match) return fallback;
   return Number(match[1]) * (match[2] === "K" ? 1_000 : 1_000_000);
 }
+export const cultureOf = (value: unknown) => {
+  const text = plainName(value);
+  return text.startsWith("ALG") ? "ALGODÃO" : text.startsWith("MILHO") ? "MILHO" : text.startsWith("SOJA") ? "SOJA" : "";
+};
 const freightOf = (value: unknown) => (plainName(value).startsWith("FOB") ? "FOB" : plainName(value).startsWith("CIF") ? "CIF" : "");
 
 export function normalizeQuote(input: Partial<Record<keyof SeedQuote, unknown>>, index = 0): SeedQuote {
   return {
     id: clean(input.id, 60) || `cotacao-${index}`,
+    culture: cultureOf(input.culture),
     variety: clean(input.variety),
     supplier: clean(input.supplier, 60),
     status: clean(input.status, 30).toLocaleUpperCase("pt-BR"),
     seedsPerMeter: number(input.seedsPerMeter) || null,
-    seedsPerBag: seedsPerBagOf(input.seedsPerBag),
+    seedsPerBag: seedsPerBagOf(input.seedsPerBag, defaultSeedsPerBag[cultureOf(input.culture) || "SOJA"]),
     bagPrice: number(input.bagPrice) || null,
     freight: freightOf(input.freight),
     freightPerBag: number(input.freightPerBag),
@@ -100,13 +109,14 @@ export function normalizeQuote(input: Partial<Record<keyof SeedQuote, unknown>>,
 export function normalizeClosing(input: Partial<Record<keyof SeedClosing, unknown>>, index = 0): SeedClosing {
   return {
     id: clean(input.id, 60) || `fechamento-${index}`,
+    culture: cultureOf(input.culture),
     supplier: clean(input.supplier, 60),
     order: clean(input.order, 20),
     nucleus: clean(input.nucleus, 40),
     variety: clean(input.variety),
     bags: number(input.bags) ?? 0,
     delivered: number(input.delivered),
-    seedsPerBag: seedsPerBagOf(input.seedsPerBag),
+    seedsPerBag: seedsPerBagOf(input.seedsPerBag, defaultSeedsPerBag[cultureOf(input.culture) || "SOJA"]),
     bagPrice: number(input.bagPrice) || null,
     freight: freightOf(input.freight),
     dueDate: date(input.dueDate),
@@ -151,10 +161,10 @@ export function normalizeSeedData(value: Partial<SeedData>): SeedData {
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
-export const seedsPerHectare = (seedsPerMeter: number | null | undefined, culture = "SOJA") =>
-  seedsPerMeter ? (seedsPerMeter / (rowSpacing[culture] ?? rowSpacing.SOJA)) * 10_000 : 0;
+export const seedsPerHectare = (rate: number | null | undefined, culture = "SOJA") =>
+  !rate ? 0 : culture === "MILHO" ? rate : (rate / (rowSpacing[culture] ?? rowSpacing.SOJA)) * 10_000;
 
-type PlotLike = { nucleus: string; area: number; system: string; soy: string; safrinha: string; seedsPerMeter: number | null; ownSeed: boolean };
+type PlotLike = { nucleus: string; area: number; system: string; soy: string; safrinha: string; seedsPerMeter: number | null; population: number | null; ownSeed: boolean };
 type VarietyLike = { name: string; nameBJ: string; culture: string; seedsPerMeter: number | null };
 
 // Nome padrão da variedade (catálogo), aceitando o nome BJ.
@@ -166,7 +176,7 @@ const catalogEntry = (varieties: VarietyLike[], name: string) => {
   const key = plainName(canonicalVariety(varieties, name));
   return varieties.find((variety) => plainName(variety.name) === key);
 };
-const cultureOfVariety = (varieties: VarietyLike[], name: string) => (catalogEntry(varieties, name)?.culture === "ALGODÃO" ? "ALGODÃO" : "SOJA");
+const cultureOfVariety = (varieties: VarietyLike[], name: string) => cultureOf(catalogEntry(varieties, name)?.culture) || "SOJA";
 
 export type DistributionRow = {
   culture: string;
@@ -182,7 +192,8 @@ export type DistributionRow = {
 
 // Bags por variedade e núcleo: área × sementes/ha ÷ sementes por bag.
 // Soja usa o sem/m do talhão (ou do catálogo); algodão usa o catálogo e
-// desconta a área de semente própria (SEM. BE) do que precisa ser comprado.
+// desconta a área de semente própria (SEM. BE) do que precisa ser comprado;
+// milho usa a população do talhão (ou do catálogo), em sacos de 60 mil.
 export function seedDistribution(plots: PlotLike[], varieties: VarietyLike[]): DistributionRow[] {
   const rows = new Map<string, DistributionRow & { seeds: number; seedsToBuy: number; rates: Set<number> }>();
   const add = (culture: string, name: string, plot: PlotLike, rate: number | null) => {
@@ -201,6 +212,7 @@ export function seedDistribution(plots: PlotLike[], varieties: VarietyLike[]): D
   for (const plot of plots) {
     if (plot.soy) add("SOJA", plot.soy, plot, plot.seedsPerMeter ?? catalogEntry(varieties, plot.soy)?.seedsPerMeter ?? null);
     if (plot.safrinha && /ALGOD/i.test(plot.system)) add("ALGODÃO", plot.safrinha, plot, catalogEntry(varieties, plot.safrinha)?.seedsPerMeter ?? null);
+    else if (plot.safrinha && /MILHO/i.test(plot.system)) add("MILHO", plot.safrinha, plot, plot.population ?? catalogEntry(varieties, plot.safrinha)?.seedsPerMeter ?? null);
   }
   return [...rows.values()]
     .map(({ seeds, seedsToBuy, rates, ...row }) => ({
@@ -208,7 +220,7 @@ export function seedDistribution(plots: PlotLike[], varieties: VarietyLike[]): D
       area: round(row.area),
       ownSeedArea: round(row.ownSeedArea),
       // Sem/m médio ponderado pela área quando os talhões diferem.
-      seedsPerMeter: rates.size === 1 ? [...rates][0] : rates.size && row.area ? round((seeds / row.area / 10_000) * (rowSpacing[row.culture] ?? 0.45)) : null,
+      seedsPerMeter: rates.size === 1 ? [...rates][0] : rates.size && row.area ? round(row.culture === "MILHO" ? seeds / row.area : (seeds / row.area / 10_000) * (rowSpacing[row.culture] ?? 0.45)) : null,
       bags: round(seeds / row.seedsPerBag),
       bagsToBuy: round(seedsToBuy / row.seedsPerBag),
     }))
@@ -245,7 +257,7 @@ export function closingSummary(distribution: DistributionRow[], closings: SeedCl
   for (const closing of closings) {
     const variety = canonicalVariety(varieties, closing.variety);
     const planned = distribution.find((row) => plainName(row.variety) === plainName(variety));
-    const group = ensure(planned?.culture || cultureOfVariety(varieties, variety), variety);
+    const group = ensure(closing.culture || planned?.culture || cultureOfVariety(varieties, variety), variety);
     // Embalagem diferente da padrão é convertida em bags padrão da cultura.
     const bags = (closing.bags * closing.seedsPerBag) / (defaultSeedsPerBag[group.culture] ?? closing.seedsPerBag);
     const nucleus = group.nuclei.get(closing.nucleus) || { planned: 0, closed: 0 };
@@ -283,7 +295,7 @@ export type QuoteAnalysis = SeedQuote & {
 // à data de referência pela taxa mensal: pagar mais tarde vale menos hoje.
 export function analyzeQuotes(quotes: SeedQuote[], varieties: VarietyLike[], monthlyRate: number, reference: Date): QuoteAnalysis[] {
   const rows: QuoteAnalysis[] = quotes.map((quote) => {
-    const culture = cultureOfVariety(varieties, quote.variety);
+    const culture = quote.culture || cultureOfVariety(varieties, quote.variety);
     const rate = quote.seedsPerMeter ?? catalogEntry(varieties, quote.variety)?.seedsPerMeter ?? null;
     const freightMissing = quote.freight === "FOB" && quote.freightPerBag === null;
     const totalBag = quote.bagPrice === null || freightMissing ? null : quote.bagPrice + (quote.freight === "FOB" ? quote.freightPerBag || 0 : 0);
@@ -295,7 +307,7 @@ export function analyzeQuotes(quotes: SeedQuote[], varieties: VarietyLike[], mon
   });
   const byVariety = new Map<string, QuoteAnalysis[]>();
   for (const row of rows) {
-    const key = plainName(canonicalVariety(varieties, row.variety));
+    const key = `${row.culture}|${plainName(canonicalVariety(varieties, row.variety))}`;
     byVariety.set(key, [...(byVariety.get(key) || []), row]);
   }
   for (const list of byVariety.values()) {
@@ -337,34 +349,40 @@ function columns(header: unknown[]) {
 const at = (row: unknown[], index: number) => (index >= 0 && Array.isArray(row) ? row[index] : undefined);
 const filled = (value: unknown) => (String(value ?? "").trim() ? value : undefined);
 
-// Aba "SEM SOJA - COTAÇÃO".
-export function parseQuoteSheet(rows: Sheet): SeedQuote[] {
+const culturePrefix: Record<string, string> = { SOJA: "soja", ALGODÃO: "alg", MILHO: "milho" };
+
+// Abas "SEM SOJA - COTAÇÃO", "SEM ALG - COTAÇÃO" e "SEM MILHO - COTAÇÃO".
+// Soja vem em bag (VALOR BAG); algodão e milho em saco (VALOR SC), com tratamento.
+export function parseQuoteSheet(rows: Sheet, culture = "SOJA"): SeedQuote[] {
   const start = headerIndex(rows, ["VARIEDADE", "FORNECEDOR"]);
   if (start < 0) return [];
   const header = rows[start];
   const col = columns(header);
-  const due = header.findIndex((cell) => /^1.*VENC$/.test(plainName(cell)));
+  const due = header.findIndex((cell) => /^(1.*)?VENC$/.test(plainName(cell)));
   return rows
     .slice(start + 1)
     .map((row, index) =>
       normalizeQuote({
+        id: `cotacao-${culturePrefix[culture] || "x"}-${index}`,
+        culture,
         variety: at(row, col("VARIEDADE")),
         supplier: at(row, col("FORNECEDOR")),
         status: at(row, col("STATUS")),
-        seedsPerMeter: at(row, col("SEM / M", "SEM/M")),
-        seedsPerBag: filled(at(row, col("QTD BAG"))) ?? at(row, col("TIPO")),
-        bagPrice: at(row, col("VALOR BAG")),
+        seedsPerMeter: culture === "MILHO" ? at(row, col("POPULACAO", "SEM / HA")) : at(row, col("SEM / M", "SEM/M")),
+        seedsPerBag: filled(at(row, col("QTD BAG", "QTD EMB"))) ?? at(row, col("TIPO")),
+        bagPrice: at(row, col("VALOR BAG", "VALOR SC")),
         freight: at(row, col("FRETE")),
-        freightPerBag: at(row, col("FRETE / BAG")),
+        freightPerBag: at(row, col("FRETE / BAG", "FRETE / SC")),
         dueDate: at(row, due),
         pickup: filled(at(row, col("LOCAL RETIRADA"))) ?? at(row, col("LOGISTICA")),
+        note: [at(row, col("TS")), at(row, col("TRATAMENTO"))].map((value) => clean(value, 60)).filter(Boolean).join(" · "),
       }, index),
     )
     .filter((quote) => quote.variety && quote.supplier && quote.bagPrice);
 }
 
-// Aba "SEM SOJA - FECHAMENTO".
-export function parseClosingSheet(rows: Sheet): SeedClosing[] {
+// Abas "SEM SOJA - FECHAMENTO" e "SEM ALG - FECHAMENTO".
+export function parseClosingSheet(rows: Sheet, culture = "SOJA"): SeedClosing[] {
   const start = headerIndex(rows, ["FORNECEDOR", "QTD. BAG"]);
   if (start < 0) return [];
   const col = columns(rows[start]);
@@ -372,6 +390,8 @@ export function parseClosingSheet(rows: Sheet): SeedClosing[] {
     .slice(start + 1)
     .map((row, index) =>
       normalizeClosing({
+        id: `fechamento-${culturePrefix[culture] || "x"}-${index}`,
+        culture,
         supplier: at(row, col("FORNECEDOR")),
         order: at(row, col("PEDIDOS", "PEDIDO")),
         nucleus: at(row, col("UNIDADES", "NUCLEO")),
@@ -390,11 +410,14 @@ export function parseClosingSheet(rows: Sheet): SeedClosing[] {
     .filter((closing) => closing.variety && closing.bags > 0);
 }
 
-// Aba "SEM SOJA -SOBRA SEMENTE". O PMS sai do próprio peso e hectares da planilha.
+// Aba "SEM SOJA -SOBRA SEMENTE". A variedade vem em "VARIEDADE" ou "SOJA 26 / 27".
+// O PMS sai do próprio peso e hectares da planilha.
 export function parseLeftoverSheet(rows: Sheet): SeedLeftover[] {
-  const start = headerIndex(rows, ["NUCLEO", "VARIEDADE", "KG"]);
+  const start = headerIndex(rows, ["NUCLEO", "KG"]);
   if (start < 0) return [];
-  const col = columns(rows[start]);
+  const header = rows[start];
+  const col = columns(header);
+  const varietyCol = col("VARIEDADE") >= 0 ? col("VARIEDADE") : header.findIndex((cell) => /^(SOJA|ALGODAO|MILHO)\b/.test(plainName(cell)));
   return rows
     .slice(start + 1)
     .map((row, index) => {
@@ -404,20 +427,35 @@ export function parseLeftoverSheet(rows: Sheet): SeedLeftover[] {
       const weight = kg && hectares && perHa ? Math.round(((kg * 1_000_000) / (hectares * perHa)) * 10) / 10 : defaultThousandSeedWeight;
       const note = clean(at(row, col("OBSERVACAO")), 160);
       const pending = /FALTA CONFIRMAR|NAO FINALIZ/.test(plainName(note));
-      return normalizeLeftover({ nucleus: at(row, col("NUCLEO")), variety: at(row, col("VARIEDADE")), kg, seedsPerMeter: at(row, col("SEM/M")), thousandSeedWeight: weight, status: pending ? "A confirmar" : kg ? "Informada" : "Sem sobra", note }, index);
+      return normalizeLeftover({ id: `sobra-${index}`, nucleus: at(row, col("NUCLEO")), variety: at(row, varietyCol), kg, seedsPerMeter: at(row, col("SEM/M")), thousandSeedWeight: weight, status: pending ? "A confirmar" : kg ? "Informada" : "Sem sobra", note }, index);
     })
-    .filter((leftover) => leftover.nucleus);
+    // Variedade com 0 kg e sem observação é só a lista do núcleo, não uma sobra.
+    .filter((leftover) => leftover.nucleus && (leftover.kg || leftover.note || !leftover.variety));
 }
 
+// Cultura pela aba: "SEM SOJA", "SEM ALG", "SEM MILHO".
+const sheetCulture = (name: string) => (/^SEM ALG/.test(name) ? "ALGODÃO" : /^SEM MILHO/.test(name) ? "MILHO" : /^SEM SOJA/.test(name) ? "SOJA" : "");
+const quoteKey = (quote: SeedQuote) => [quote.variety, quote.supplier, quote.note, quote.bagPrice, quote.freight, quote.freightPerBag, quote.dueDate].map(plainName).join("|");
+
 export function parseSeedWorkbook(sheets: { name: string; rows: Sheet }[]): SeedData & { found: string[] } {
-  const pick = (test: (name: string) => boolean) => sheets.find((sheet) => test(plainName(sheet.name)));
-  const quotes = pick((name) => name.includes("SEM SOJA") && name.includes("COTACAO") && !name.includes("(2)"));
-  const closings = pick((name) => name.includes("SEM SOJA") && name.includes("FECHAMENTO"));
-  const leftovers = pick((name) => name.includes("SOBRA SEMENTE") && !name.startsWith("DIN"));
+  const named = sheets.map((sheet) => ({ ...sheet, key: plainName(sheet.name), culture: sheetCulture(plainName(sheet.name)) }));
+  const quoteSheets = named.filter((sheet) => sheet.culture && sheet.key.includes("COTACAO") && !sheet.key.includes("(") && !sheet.key.includes("%"));
+  const closingSheets = named.filter((sheet) => sheet.culture && sheet.key.includes("FECHAMENTO"));
+  const leftovers = named.find((sheet) => sheet.key.includes("SOBRA SEMENTE") && !sheet.key.startsWith("DIN"));
+  // Cotação repetida em outra aba (mesma variedade, fornecedor, tratamento, preço e vencimento) entra uma vez só.
+  const seen = new Set<string>();
+  const seedQuotes = quoteSheets
+    .flatMap((sheet) => parseQuoteSheet(sheet.rows, sheet.culture))
+    .filter((quote) => {
+      const key = quoteKey(quote);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   return {
-    seedQuotes: quotes ? parseQuoteSheet(quotes.rows) : [],
-    seedClosings: closings ? parseClosingSheet(closings.rows) : [],
+    seedQuotes,
+    seedClosings: closingSheets.flatMap((sheet) => parseClosingSheet(sheet.rows, sheet.culture)),
     seedLeftovers: leftovers ? parseLeftoverSheet(leftovers.rows) : [],
-    found: [quotes, closings, leftovers].filter((sheet): sheet is { name: string; rows: Sheet } => Boolean(sheet)).map((sheet) => sheet.name),
+    found: [...quoteSheets, ...closingSheets, ...(leftovers ? [leftovers] : [])].map((sheet) => sheet.name),
   };
 }
