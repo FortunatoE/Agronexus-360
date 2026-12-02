@@ -26,7 +26,7 @@ import {
   type SeedQuote,
 } from "@/lib/seed-plan";
 
-type View = "cotacoes" | "distribuicao" | "fechamentos" | "sobras";
+type View = "cotacoes" | "distribuicao" | "fechamentos" | "sobras" | "premissas";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
@@ -138,6 +138,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
     ["distribuicao", "Distribuição em bags"],
     ["fechamentos", "Fechado × falta fechar"],
     ["sobras", `Sobra de semente (${leftovers.filter((row) => row.kg).length})`],
+    ["premissas", "Premissas"],
   ];
 
   return (
@@ -148,42 +149,20 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
         ))}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-end gap-2">
+      {view !== "premissas" ? <div className="mt-3 flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-xs font-semibold">Cultura<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setCulture(event.target.value)} value={culture}><option value="SOJA">Soja</option><option value="ALGODÃO">Algodão</option><option value="MILHO">Milho</option><option value="">Todas</option></select></label>
         {view !== "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Núcleo<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setNucleus(event.target.value)} value={nucleus}><option value="">Todos</option>{nuclei.map((item) => <option key={item}>{item}</option>)}</select></label> : null}
         <label className="grid gap-1 text-xs font-semibold">Variedade ou fornecedor<input className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setSearch(event.target.value)} placeholder="Digite para filtrar" value={search} /></label>
         {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Planejamento<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setPlanning(event.target.value as "" | "sim" | "nao")} value={planning}><option value="">Todas</option><option value="sim">Planejadas</option><option value="nao">Sem planejamento</option></select></label> : null}
         {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Taxa (% a.m.)<input className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" inputMode="decimal" onChange={(event) => setRate(event.target.value)} value={rate} /></label> : null}
         {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Dólar (R$ por US$)<input className={`w-28 rounded-lg border px-2 py-1.5 text-sm font-normal ${hasDollarQuotes && !dollarRate ? "border-amber-400 bg-amber-50" : "border-slate-300"}`} inputMode="decimal" onChange={(event) => setDollar(event.target.value)} placeholder="ex.: 5,40" value={dollar} /></label> : null}
-        {view !== "fechamentos" ? (
-          <fieldset className="flex items-end gap-2 rounded-lg border border-slate-200 px-2 pb-1.5 pt-0.5" title={editing ? "Vale para bags, custo/ha e sobras; salva junto com a base" : "Para mudar, entre em Editar"}>
-            <legend className="px-1 text-xs font-semibold">Espaçamento (m)</legend>
-            {(["SOJA", "ALGODÃO"] as const).map((item) => (
-              <label className="grid gap-0.5 text-[11px] text-slate-600" key={item}>
-                {item === "SOJA" ? "Soja" : "Algodão"}
-                <input
-                  className="w-16 rounded-md border border-slate-300 px-2 py-1 text-right text-sm disabled:bg-slate-50"
-                  defaultValue={numText(spacing[item])}
-                  disabled={!editing}
-                  inputMode="decimal"
-                  key={`${item}-${spacing[item]}-${editing}`}
-                  onBlur={(event) => {
-                    const meters = numberOrNull(event.target.value);
-                    if (meters !== null && meters >= 0.1 && meters <= 3 && meters !== spacing[item]) onChange({ seedSpacing: { ...spacing, [item]: meters } });
-                    else event.target.value = numText(spacing[item]);
-                  }}
-                />
-              </label>
-            ))}
-          </fieldset>
-        ) : null}
         {editing ? (
           <label className="ml-auto cursor-pointer rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-bold text-emerald-800">
             Carregar sementes da planilha
             <input accept=".xlsx,.xls" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importWorkbook(file); }} type="file" />
           </label>
         ) : null}
-      </div>
+      </div> : null}
       {notice ? <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-xs text-emerald-900">{notice}</p> : null}
 
       {view === "cotacoes" ? (
@@ -228,6 +207,8 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
         />
       ) : null}
 
+      {view === "premissas" ? <PremisesView editing={editing} onChange={(seedSpacing) => onChange({ seedSpacing })} spacing={spacing} /> : null}
+
       <datalist id="sementes-variedades">{base.varieties.map((variety) => <option key={variety.name} value={variety.name} />)}</datalist>
       <datalist id="sementes-nucleos">{nuclei.map((item) => <option key={item} value={item} />)}</datalist>
     </section>
@@ -235,6 +216,54 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
 }
 
 // ------------------------------------------------------------- cotações
+
+// ------------------------------------------------------------- premissas
+
+const premiseRows: { culture: string; label: string; usage: string }[] = [
+  { culture: "SOJA", label: "Soja", usage: "Sementes/ha = sem/m ÷ espaçamento × 10.000 — bags, custo/ha, área das cotações e sobras" },
+  { culture: "ALGODÃO", label: "Algodão", usage: "Sementes/ha = sem/m ÷ espaçamento × 10.000 — sacos, custo/ha, área das cotações e sobras" },
+  { culture: "MILHO", label: "Milho", usage: "Só referência: o milho é calculado pela população por hectare (POP.)" },
+];
+
+function PremisesView({ editing, onChange, spacing }: { editing: boolean; onChange: (spacing: SeedData["seedSpacing"]) => void; spacing: SeedData["seedSpacing"] }) {
+  return (
+    <div className="mt-3 space-y-3">
+      <p className="text-xs text-slate-500">Espaçamento entre linhas de cada cultura, em metros (entre 0,10 e 3). {editing ? "Altere e clique em Salvar para gravar junto com a base." : "Para alterar, entre em Editar."}</p>
+      <div className="overflow-auto rounded-xl border border-slate-200">
+        <table className="w-full min-w-[640px] text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Cultura", "Espaçamento (m)", "Onde é usado"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {premiseRows.map((row) => (
+              <tr key={row.culture}>
+                <td className={`${td} font-medium`}>{row.label}</td>
+                <td className="px-3 py-1.5">
+                  {editing ? (
+                    <input
+                      aria-label={`Espaçamento ${row.label}`}
+                      className="w-24 rounded-md border border-slate-300 px-2 py-1 text-right text-sm"
+                      defaultValue={numText(spacing[row.culture])}
+                      inputMode="decimal"
+                      key={`${row.culture}-${spacing[row.culture]}`}
+                      onBlur={(event) => {
+                        const meters = numberOrNull(event.target.value);
+                        if (meters !== null && meters >= 0.1 && meters <= 3) {
+                          if (meters !== spacing[row.culture]) onChange({ ...spacing, [row.culture]: meters });
+                        } else event.target.value = numText(spacing[row.culture]);
+                      }}
+                    />
+                  ) : (
+                    <span className="tabular-nums">{decimal.format(spacing[row.culture])} m</span>
+                  )}
+                </td>
+                <td className={`${td} text-xs text-slate-600`}>{row.usage}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 // Colunas que o usuário liga e desliga na tabela de cotações (fica salvo no navegador).
 type OptionalColumn = "semM" | "semHa" | "haBag" | "plannedArea" | "closedArea" | "missingArea" | "missingBags" | "totalValue";

@@ -94,8 +94,8 @@ test("espaçamento configurado muda bags e custo/ha; valor fora do intervalo vol
   const rows = seedDistribution([plot({ soy: "SOJA A", area: 450 })], varieties, { SOJA: 0.5, ALGODÃO: 0.9 });
   // 15 sem/m ÷ 0,50 m = 300 mil/ha × 450 ha = 135 milhões → 27 bags.
   assert.equal(rows[0].bags, 27);
-  assert.deepEqual(normalizeBase({ plots: [], seedSpacing: { SOJA: "0,5", ALGODÃO: 9 } }).seedSpacing, { SOJA: 0.5, ALGODÃO: 0.9 });
-  assert.deepEqual(normalizeBase({ plots: [] }).seedSpacing, { SOJA: 0.45, ALGODÃO: 0.9 });
+  assert.deepEqual(normalizeBase({ plots: [], seedSpacing: { SOJA: "0,5", ALGODÃO: 9 } }).seedSpacing, { SOJA: 0.5, ALGODÃO: 0.9, MILHO: 0.5 });
+  assert.deepEqual(normalizeBase({ plots: [] }).seedSpacing, { SOJA: 0.45, ALGODÃO: 0.9, MILHO: 0.5 });
 });
 
 test("milho: população por hectare e sacos de 60 mil", () => {

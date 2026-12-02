@@ -56,7 +56,8 @@ export type SeedData = { seedQuotes: SeedQuote[]; seedClosings: SeedClosing[]; s
 
 // Espaçamento entre linhas (m) e sementes por bag padrão de cada cultura.
 // Milho não usa espaçamento: a taxa já é população (sementes/ha).
-export const rowSpacing: Record<string, number> = { SOJA: 0.45, ALGODÃO: 0.9 };
+// Milho é calculado pela população por hectare: o espaçamento dele fica só como referência.
+export const rowSpacing: Record<string, number> = { SOJA: 0.45, ALGODÃO: 0.9, MILHO: 0.5 };
 export const defaultSeedsPerBag: Record<string, number> = { SOJA: 5_000_000, ALGODÃO: 200_000, MILHO: 60_000 };
 export const seedCultures = ["SOJA", "ALGODÃO", "MILHO"];
 export const defaultThousandSeedWeight = 170;

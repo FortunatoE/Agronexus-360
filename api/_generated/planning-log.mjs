@@ -154,7 +154,11 @@ function diffPlotBase(before, after) {
 		const now = after[field] || [];
 		if (!same(old, now)) changes.push(`${label}: ${old.length} → ${now.length} linha(s)${old.length === now.length ? " (valores alterados)" : ""}`);
 	}
-	for (const [culture, label] of [["SOJA", "soja"], ["ALGODÃO", "algodão"]]) {
+	for (const [culture, label] of [
+		["SOJA", "soja"],
+		["ALGODÃO", "algodão"],
+		["MILHO", "milho"]
+	]) {
 		const old = before.seedSpacing?.[culture];
 		const now = after.seedSpacing?.[culture];
 		if (old !== void 0 && now !== void 0 && old !== now) changes.push(`Espaçamento ${label}: ${fmt(old)} → ${fmt(now)} m`);

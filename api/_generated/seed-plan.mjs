@@ -2,7 +2,8 @@
 //#region lib/seed-plan.ts
 var rowSpacing = {
 	SOJA: .45,
-	ALGODÃO: .9
+	ALGODÃO: .9,
+	MILHO: .5
 };
 var defaultSeedsPerBag = {
 	SOJA: 5e6,
