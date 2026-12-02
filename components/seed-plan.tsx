@@ -269,11 +269,11 @@ function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; r
   const missingRate = rows.filter((row) => !row.seedsPerMeter);
   return (
     <div className="mt-3 space-y-2">
-      <p className="text-xs text-slate-500">Bags/sacos = área × sementes/ha ÷ sementes por embalagem (soja 5 milhões, algodão 200 mil, milho 60 mil). Soja usa o sem/m do talhão; algodão usa o catálogo e desconta a área de semente própria (SEM. BE) do que precisa ser comprado; milho usa a população do talhão (POP.) ou do catálogo.</p>
+      <p className="text-xs text-slate-500">Bags/sacos = área × sementes/ha ÷ sementes por embalagem (soja 5 milhões, algodão 200 mil, milho 60 mil). Soja usa o sem/m do talhão; algodão usa o catálogo e desconta a área de Sem. BE do que precisa ser comprado; milho usa a população do talhão (POP.) ou do catálogo.</p>
       {missingRate.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Sem sem/m ou população (não entram nos bags): {missingRate.map((row) => `${row.variety} · ${row.nucleus}`).join("; ")}.</p> : null}
       <div className="overflow-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[820px] text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Área (ha)", "Semente própria (ha)", "Sem/m ou pop.", "Bags/sacos", "A comprar"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Área (ha)", "Sem. BE (ha)", "Sem/m ou pop.", "Bags/sacos", "A comprar"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {[...groups.entries()].map(([key, list]) => {
               const sum = list.reduce((acc, row) => ({ area: acc.area + row.area, own: acc.own + row.ownSeedArea, bags: acc.bags + row.bags, buy: acc.buy + row.bagsToBuy }), { area: 0, own: 0, bags: 0, buy: 0 });
