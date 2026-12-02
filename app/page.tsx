@@ -31,6 +31,7 @@ import {
   transitNotificationHeaders,
 } from "@/lib/task-notification";
 import { base64ToBytes } from "@/lib/workspace-base64";
+import { packageRounding } from "@/lib/package-rounding";
 import { baseStatus, elapsedLabel, freshnessStatus } from "@/lib/data-freshness";
 import { formatPercent, singleValue, summarizeByGroup, unplannedApplication } from "@/lib/execution-indicators";
 import { viewFromHash, viewHash } from "@/lib/view-routing";
@@ -423,6 +424,50 @@ function commercialPackageSize(packaging: string, unit: string): number | null {
 function commercialWholePackages(volume:number,size:number) {
   const count=volume/size;
   return Number.isSafeInteger(Math.round(count)) && Math.abs(count-Math.round(count))<1e-7;
+}
+// Aviso ao lado de um campo de volume: quantas embalagens dá e, se não fechar,
+// botões para arredondar para o volume fechado abaixo ou acima.
+function PackageRoundingHint({
+  onApply,
+  size,
+  unit,
+  volume,
+}: {
+  onApply: (value: number) => void;
+  size: number | null;
+  unit: string;
+  volume: number | null;
+}) {
+  const rounding = packageRounding(volume, size);
+  if (!rounding || size === null) return null;
+  const sizeLabel = `${formatNumber(size)}${unit ? ` ${unit}` : ""}`;
+  if (rounding.whole)
+    return (
+      <span className="text-[11px] font-normal text-slate-500">
+        {formatNumber(rounding.packages)} emb. de {sizeLabel}
+      </span>
+    );
+  const option = (value: number, packages: number) => (
+    <button
+      className="rounded-md border border-amber-400 bg-white px-1.5 py-0.5 font-semibold text-amber-900 hover:bg-amber-100"
+      onClick={(event) => {
+        event.preventDefault();
+        onApply(value);
+      }}
+      title={`Usar ${formatNumber(value)} ${unit} (${packages} embalagens)`}
+      type="button"
+    >
+      {formatNumber(value)} ({packages} emb.)
+    </button>
+  );
+  return (
+    <span className="flex flex-wrap items-center gap-1 text-[11px] font-normal text-amber-800" role="status">
+      Não fecha embalagem de {sizeLabel}: {rounding.packages.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} emb. Arredondar para
+      {rounding.lowerPackages > 0 ? option(rounding.lower, rounding.lowerPackages) : null}
+      {rounding.lowerPackages > 0 ? "ou" : null}
+      {option(rounding.upper, rounding.upperPackages)}
+    </span>
+  );
 }
 function commercialRoundedDistribution(months:ClosingDistribution,volume:number,size:number):ClosingDistribution {
   const ordered=Object.entries(months).filter(([,amount])=>Number.isFinite(amount)&&amount>0).sort(([a],[b])=>a.localeCompare(b));
@@ -12727,6 +12772,7 @@ export default function Home() {
       ? closingDeliveries.reduce((sum, line) => sum + (closingDraftNumber(line.volume) ?? 0), 0)
       : Object.values(closingDistributionDraft).reduce((sum, amount) => sum + amount, 0);
     const draftBalance = numberFrom(closingDraft.totalVolume) - draftDistributed;
+    const draftPackageSize = commercialPackageSize(closingDraft.packaging, closingDraft.unit);
     const farmDeliveryInputClass = "w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-normal";
     content =
       currentUser?.role === "admin" ? (
@@ -13160,6 +13206,12 @@ export default function Home() {
                       }
                       value={closingDraft.totalVolume}
                     />
+                    <PackageRoundingHint
+                      onApply={(value) => setClosingDraft((current) => ({ ...current, totalVolume: closingDraftText(value) }))}
+                      size={draftPackageSize}
+                      unit={closingDraft.unit}
+                      volume={closingDraftNumber(closingDraft.totalVolume)}
+                    />
                   </label>
                   <label className="grid gap-1 text-xs font-semibold text-slate-600">
                     Unidade
@@ -13251,7 +13303,7 @@ export default function Home() {
                           setClosingDeliveries((current) => current.map((entry) =>
                             entry.id === line.id ? { ...entry, ...update } : entry));
                         return (
-                          <div className="grid items-end gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]" key={line.id}>
+                          <div className="grid items-start gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]" key={line.id}>
                             <label className="grid gap-1 text-xs font-semibold text-slate-600">
                               Fazenda
                               <input
@@ -13270,9 +13322,15 @@ export default function Home() {
                               Volume {closingDraft.unit && `(${closingDraft.unit})`}
                               <input className={farmDeliveryInputClass} inputMode="decimal" value={line.volume}
                                 onChange={(event) => changeDelivery({ volume: event.target.value })} />
+                              <PackageRoundingHint
+                                onApply={(value) => changeDelivery({ volume: closingDraftText(value) })}
+                                size={draftPackageSize}
+                                unit={closingDraft.unit}
+                                volume={closingDraftNumber(line.volume)}
+                              />
                             </label>
                             <button aria-label={`Remover entrega ${index + 1}`}
-                              className="px-2 py-2.5 text-xs font-bold text-rose-700"
+                              className="px-2 py-2.5 text-xs font-bold text-rose-700 sm:mt-5"
                               onClick={() => setClosingDeliveries((current) => current.filter((entry) => entry.id !== line.id))}
                               type="button">
                               Remover
@@ -13314,6 +13372,12 @@ export default function Home() {
                               }))
                             }
                             value={closingDistributionDraft[month] || ""}
+                          />
+                          <PackageRoundingHint
+                            onApply={(value) => setClosingDistributionDraft((current) => ({ ...current, [month]: value }))}
+                            size={draftPackageSize}
+                            unit={closingDraft.unit}
+                            volume={closingDistributionDraft[month] || null}
                           />
                         </label>
                       ))}
