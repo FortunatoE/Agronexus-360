@@ -1,0 +1,514 @@
+"use client";
+
+// Aba "Sementes" da base de talhões e variedades. Responde quatro perguntas:
+// cotações (mais barata e a que compensa mais), distribuição em bags por
+// variedade, o que está fechado e quanto falta, e a sobra informada pelas fazendas.
+import { Fragment, useMemo, useState } from "react";
+import type { PlotBase } from "@/lib/plot-base";
+import {
+  analyzeQuotes,
+  closingSummary,
+  defaultSeedsPerBag,
+  defaultThousandSeedWeight,
+  leftoverEstimate,
+  parseSeedWorkbook,
+  plainName,
+  seedDistribution,
+  type SeedClosing,
+  type SeedData,
+  type SeedLeftover,
+  type SeedQuote,
+} from "@/lib/seed-plan";
+
+type View = "cotacoes" | "distribuicao" | "fechamentos" | "sobras";
+
+const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
+const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
+const shortDate = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", timeZone: "UTC" });
+const input = "w-full min-w-0 rounded-md border border-slate-300 px-1.5 py-0.5 text-xs";
+const th = "px-2 py-2 text-left font-semibold";
+const td = "px-2 py-1";
+const num = "px-2 py-1 text-right tabular-nums";
+const fmtMoney = (value: number | null) => (value === null ? "—" : money.format(value));
+const fmtDate = (value: string) => (value ? shortDate.format(new Date(`${value}T00:00:00Z`)) : "—");
+// Aceita "8489,38", "8.489,38" e "14.5".
+const numberOrNull = (value: string) => {
+  const text = value.trim();
+  if (!text) return null;
+  const n = Number(text.includes(",") ? text.replace(/\./g, "").replace(",", ".") : text);
+  return Number.isFinite(n) ? n : null;
+};
+const numText = (value: number | null) => (value === null ? "" : String(value).replace(".", ","));
+let newRows = 0;
+const newId = (prefix: string) => `${prefix}-novo-${Date.now()}-${(newRows += 1)}`;
+
+const statusTone: Record<string, string> = {
+  Fechada: "bg-emerald-100 text-emerald-900",
+  Parcial: "bg-amber-100 text-amber-900",
+  "Não fechada": "bg-rose-100 text-rose-800",
+  "Sem planejamento": "bg-slate-100 text-slate-700",
+};
+
+export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; editing: boolean; onChange: (changes: Partial<SeedData>) => void }) {
+  const [view, setView] = useState<View>("cotacoes");
+  const [culture, setCulture] = useState("SOJA");
+  const [nucleus, setNucleus] = useState("");
+  const [search, setSearch] = useState("");
+  const [rate, setRate] = useState("1");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [notice, setNotice] = useState("");
+
+  const quotes = useMemo(() => base.seedQuotes ?? [], [base.seedQuotes]);
+  const closings = useMemo(() => base.seedClosings ?? [], [base.seedClosings]);
+  const leftovers = useMemo(() => base.seedLeftovers ?? [], [base.seedLeftovers]);
+  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties), [base.plots, base.varieties]);
+  const summary = useMemo(() => closingSummary(distribution, closings, base.varieties), [closings, distribution, base.varieties]);
+  const monthlyRate = (numberOrNull(rate) ?? 0) / 100;
+  const analysis = useMemo(() => analyzeQuotes(quotes, base.varieties, monthlyRate, new Date()), [base.varieties, monthlyRate, quotes]);
+
+  const term = plainName(search);
+  const matches = (...values: string[]) => !term || values.some((value) => plainName(value).includes(term));
+  const nuclei = [...new Set([...distribution.map((row) => row.nucleus), ...closings.map((row) => row.nucleus), ...leftovers.map((row) => row.nucleus)].filter(Boolean))].sort();
+  const cultureOk = (value: string) => !culture || value === culture;
+
+  const setQuote = (id: string, changes: Partial<SeedQuote>) => onChange({ seedQuotes: quotes.map((row) => (row.id === id ? { ...row, ...changes } : row)) });
+  const setClosing = (id: string, changes: Partial<SeedClosing>) => onChange({ seedClosings: closings.map((row) => (row.id === id ? { ...row, ...changes } : row)) });
+  const setLeftover = (id: string, changes: Partial<SeedLeftover>) => onChange({ seedLeftovers: leftovers.map((row) => (row.id === id ? { ...row, ...changes } : row)) });
+  const toggle = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  async function importWorkbook(file: File) {
+    const XLSX = await import("xlsx");
+    const book = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+    const sheets = book.SheetNames.map((name) => ({ name, rows: XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[name], { header: 1, raw: true, defval: null }) }));
+    const parsed = parseSeedWorkbook(sheets);
+    if (!parsed.found.length) {
+      setNotice("Nenhuma aba de sementes encontrada (cotação, fechamento ou sobra de semente de soja).");
+      return;
+    }
+    const changes: Partial<SeedData> = {};
+    if (parsed.seedQuotes.length) changes.seedQuotes = parsed.seedQuotes;
+    if (parsed.seedClosings.length) changes.seedClosings = parsed.seedClosings;
+    if (parsed.seedLeftovers.length) changes.seedLeftovers = parsed.seedLeftovers;
+    onChange(changes);
+    setNotice(`Carregado de ${parsed.found.join(", ")}: ${parsed.seedQuotes.length} cotações, ${parsed.seedClosings.length} fechamentos e ${parsed.seedLeftovers.length} linhas de sobra. Confira e salve para gravar.`);
+  }
+
+  const tabs: [View, string][] = [
+    ["cotacoes", `Cotações (${quotes.length})`],
+    ["distribuicao", "Distribuição em bags"],
+    ["fechamentos", "Fechado × falta fechar"],
+    ["sobras", `Sobra de semente (${leftovers.filter((row) => row.kg).length})`],
+  ];
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div aria-label="Sementes" className="flex flex-wrap gap-2 border-b border-slate-200 pb-3" role="tablist">
+        {tabs.map(([key, label]) => (
+          <button aria-selected={view === key} className={`rounded-xl px-3 py-1.5 text-sm font-bold ${view === key ? "bg-emerald-700 text-white" : "bg-white text-slate-600 hover:bg-slate-100"}`} key={key} onClick={() => setView(key)} role="tab" type="button">{label}</button>
+        ))}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="grid gap-1 text-xs font-semibold">Cultura<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setCulture(event.target.value)} value={culture}><option value="SOJA">Soja</option><option value="ALGODÃO">Algodão</option><option value="">Todas</option></select></label>
+        {view !== "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Núcleo<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setNucleus(event.target.value)} value={nucleus}><option value="">Todos</option>{nuclei.map((item) => <option key={item}>{item}</option>)}</select></label> : null}
+        <label className="grid gap-1 text-xs font-semibold">Variedade ou fornecedor<input className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setSearch(event.target.value)} placeholder="Digite para filtrar" value={search} /></label>
+        {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Taxa (% a.m.)<input className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" inputMode="decimal" onChange={(event) => setRate(event.target.value)} value={rate} /></label> : null}
+        {editing ? (
+          <label className="ml-auto cursor-pointer rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-bold text-emerald-800">
+            Carregar sementes da planilha
+            <input accept=".xlsx,.xls" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importWorkbook(file); }} type="file" />
+          </label>
+        ) : null}
+      </div>
+      {notice ? <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-xs text-emerald-900">{notice}</p> : null}
+
+      {view === "cotacoes" ? (
+        <QuotesView
+          analysis={analysis.filter((row) => cultureOk(row.culture) && matches(row.variety, row.supplier))}
+          editing={editing}
+          onAdd={() => onChange({ seedQuotes: [...quotes, { id: newId("cotacao"), variety: "", supplier: "", status: "COTAÇÃO", seedsPerMeter: null, seedsPerBag: defaultSeedsPerBag.SOJA, bagPrice: null, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "" }] })}
+          onRemove={(id) => onChange({ seedQuotes: quotes.filter((row) => row.id !== id) })}
+          rate={monthlyRate}
+          setQuote={setQuote}
+        />
+      ) : null}
+
+      {view === "distribuicao" ? <DistributionView expanded={expanded} rows={distribution.filter((row) => cultureOk(row.culture) && (!nucleus || row.nucleus === nucleus) && matches(row.variety))} toggle={toggle} /> : null}
+
+      {view === "fechamentos" ? (
+        <ClosingsView
+          closings={closings.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.supplier))}
+          editing={editing}
+          expanded={expanded}
+          nucleus={nucleus}
+          onAdd={() => onChange({ seedClosings: [...closings, { id: newId("fechamento"), supplier: "", order: "", nucleus: nucleus || "", variety: "", bags: 0, delivered: null, seedsPerBag: defaultSeedsPerBag.SOJA, bagPrice: null, freight: "CIF", dueDate: "", delivery: "", pickup: "", seller: "" }] })}
+          onRemove={(id) => onChange({ seedClosings: closings.filter((row) => row.id !== id) })}
+          setClosing={setClosing}
+          summary={summary.filter((row) => cultureOk(row.culture) && matches(row.variety) && (!nucleus || row.nuclei.some((item) => item.nucleus === nucleus)))}
+          toggle={toggle}
+        />
+      ) : null}
+
+      {view === "sobras" ? (
+        <LeftoversView
+          base={base}
+          editing={editing}
+          onAdd={() => onChange({ seedLeftovers: [...leftovers, { id: newId("sobra"), nucleus: nucleus || "", variety: "", kg: null, seedsPerMeter: null, thousandSeedWeight: defaultThousandSeedWeight, status: "Informada", note: "" }] })}
+          onRemove={(id) => onChange({ seedLeftovers: leftovers.filter((row) => row.id !== id) })}
+          rows={leftovers.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.nucleus) && (!culture || !row.variety || leftoverEstimate(row, base.varieties).culture === culture))}
+          setLeftover={setLeftover}
+        />
+      ) : null}
+
+      <datalist id="sementes-variedades">{base.varieties.map((variety) => <option key={variety.name} value={variety.name} />)}</datalist>
+      <datalist id="sementes-nucleos">{nuclei.map((item) => <option key={item} value={item} />)}</datalist>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------- cotações
+
+function QuotesView({ analysis, editing, onAdd, onRemove, rate, setQuote }: { analysis: ReturnType<typeof analyzeQuotes>; editing: boolean; onAdd: () => void; onRemove: (id: string) => void; rate: number; setQuote: (id: string, changes: Partial<SeedQuote>) => void }) {
+  const groups = new Map<string, typeof analysis>();
+  for (const row of analysis) {
+    const key = plainName(row.variety) || row.id;
+    groups.set(key, [...(groups.get(key) || []), row]);
+  }
+  const best = [...groups.values()]
+    .map((rows) => ({ variety: rows[0].variety, count: rows.length, cheapest: rows.find((row) => row.cheapest), best: rows.find((row) => row.best) }))
+    .sort((a, b) => a.variety.localeCompare(b.variety, "pt-BR"));
+  return (
+    <div className="mt-3 space-y-4">
+      <p className="text-xs text-slate-500">
+        <strong>Mais barato</strong>: menor custo total do bag (valor + frete quando FOB). <strong>Compensa mais</strong>: menor custo trazido a hoje pela taxa de {decimal.format(rate * 100)}% a.m. — vencimento mais longo pesa a favor. Custo/ha usa o sem/m da cotação (ou do catálogo) e espaçamento de 0,45 m na soja e 0,90 m no algodão.
+      </p>
+      {!editing ? (
+        <div className="overflow-auto rounded-xl border border-slate-200">
+          <table className="w-full min-w-[860px] text-sm">
+            <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade", "Cotações", "Mais barato", "Custo bag", "Compensa mais", "Custo hoje", "Custo/ha"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {best.map((row) => (
+                <tr key={row.variety}>
+                  <td className={`${td} font-medium`}>{row.variety}</td>
+                  <td className={num}>{row.count}</td>
+                  <td className={td}>{row.cheapest?.supplier || <span className="text-slate-400">sem preço completo</span>}</td>
+                  <td className={num}>{fmtMoney(row.cheapest?.totalBag ?? null)}</td>
+                  <td className={`${td} font-semibold text-emerald-800`}>{row.best?.supplier || "—"}</td>
+                  <td className={num}>{fmtMoney(row.best?.presentBag ?? null)}</td>
+                  <td className={num}>{fmtMoney(row.best?.costPerHa ?? null)}</td>
+                </tr>
+              ))}
+              {!best.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={7}>Nenhuma cotação nos filtros. Em edição, use “Carregar sementes da planilha” ou “+ Cotação”.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <div className="max-h-[640px] overflow-auto rounded-xl border border-slate-200">
+        <table className="w-full min-w-[1250px] text-sm">
+          <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade", "Fornecedor", "Status", "Sem/m", "Valor bag", "Frete", "Frete/bag", "Custo bag", "Custo/ha", "1º venc.", "Custo hoje", "Local", ""].map((head, index) => <th className={th} key={`${head}-${index}`}>{head}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {[...groups.values()].flat().map((row) => (
+              <tr className={row.best ? "bg-emerald-50/60" : undefined} key={row.id}>
+                {editing ? (
+                  <>
+                    <td className="px-1 py-0.5"><input aria-label="Variedade" className={input} list="sementes-variedades" onChange={(event) => setQuote(row.id, { variety: event.target.value })} value={row.variety} /></td>
+                    <td className="px-1 py-0.5"><input aria-label="Fornecedor" className={input} onChange={(event) => setQuote(row.id, { supplier: event.target.value })} value={row.supplier} /></td>
+                    <td className="px-1 py-0.5"><select aria-label="Status" className={input} onChange={(event) => setQuote(row.id, { status: event.target.value })} value={row.status}>{["COTAÇÃO", "FECHADO", row.status].filter((v, i, list) => list.indexOf(v) === i).map((item) => <option key={item} value={item}>{item || "—"}</option>)}</select></td>
+                    <td className="px-1 py-0.5"><input aria-label="Sementes por metro" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setQuote(row.id, { seedsPerMeter: numberOrNull(event.target.value) })} value={numText(row.seedsPerMeter)} /></td>
+                    <td className="px-1 py-0.5"><input aria-label="Valor do bag" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setQuote(row.id, { bagPrice: numberOrNull(event.target.value) })} value={numText(row.bagPrice)} /></td>
+                    <td className="px-1 py-0.5"><select aria-label="Frete" className={input} onChange={(event) => setQuote(row.id, { freight: event.target.value })} value={row.freight}><option value="">—</option><option>CIF</option><option>FOB</option></select></td>
+                    <td className="px-1 py-0.5"><input aria-label="Frete por bag" className={`${input} text-right`} disabled={row.freight !== "FOB"} inputMode="decimal" onChange={(event) => setQuote(row.id, { freightPerBag: numberOrNull(event.target.value) })} value={numText(row.freightPerBag)} /></td>
+                  </>
+                ) : (
+                  <>
+                    <td className={`${td} font-medium`}>{row.variety}</td>
+                    <td className={td}>{row.supplier}</td>
+                    <td className={td}>{row.status || "—"}</td>
+                    <td className={num}>{row.rate === null ? "—" : decimal.format(row.rate)}</td>
+                    <td className={num}>{fmtMoney(row.bagPrice)}</td>
+                    <td className={td}>{row.freight || "—"}</td>
+                    <td className={num}>{row.freight === "FOB" ? fmtMoney(row.freightPerBag) : "—"}</td>
+                  </>
+                )}
+                <td className={num}>
+                  {fmtMoney(row.totalBag)}
+                  {row.cheapest ? <span className="ml-1 rounded bg-sky-100 px-1 text-[10px] font-bold text-sky-800">mais barato</span> : null}
+                </td>
+                <td className={num}>{fmtMoney(row.costPerHa)}</td>
+                {editing ? <td className="px-1 py-0.5"><input aria-label="Vencimento" className={input} onChange={(event) => setQuote(row.id, { dueDate: event.target.value })} type="date" value={row.dueDate} /></td> : <td className={td}>{fmtDate(row.dueDate)}</td>}
+                <td className={num}>
+                  {fmtMoney(row.presentBag)}
+                  {row.best ? <span className="ml-1 rounded bg-emerald-100 px-1 text-[10px] font-bold text-emerald-800">compensa mais</span> : null}
+                  {row.missing ? <span className="block text-[10px] font-semibold text-amber-700">{row.missing}</span> : null}
+                </td>
+                {editing ? <td className="px-1 py-0.5"><input aria-label="Local de retirada" className={input} onChange={(event) => setQuote(row.id, { pickup: event.target.value })} value={row.pickup} /></td> : <td className={`${td} text-xs text-slate-600`}>{row.pickup || "—"}</td>}
+                <td className="px-1">{editing ? <button aria-label={`Remover cotação ${row.supplier}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => onRemove(row.id)} type="button">×</button> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {editing ? <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={onAdd} type="button">+ Cotação</button> : null}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- distribuição
+
+function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; rows: ReturnType<typeof seedDistribution>; toggle: (key: string) => void }) {
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) groups.set(`${row.culture}|${row.variety}`, [...(groups.get(`${row.culture}|${row.variety}`) || []), row]);
+  const total = rows.reduce((sum, row) => ({ area: sum.area + row.area, bags: sum.bags + row.bags, buy: sum.buy + row.bagsToBuy }), { area: 0, bags: 0, buy: 0 });
+  const missingRate = rows.filter((row) => !row.seedsPerMeter);
+  return (
+    <div className="mt-3 space-y-2">
+      <p className="text-xs text-slate-500">Bags = área × sementes/ha ÷ sementes por bag (soja 5 milhões, algodão 200 mil). Soja usa o sem/m do talhão; algodão usa o catálogo e desconta a área de semente própria (SEM. BE) dos bags a comprar.</p>
+      {missingRate.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Sem sem/m (não entram nos bags): {missingRate.map((row) => `${row.variety} · ${row.nucleus}`).join("; ")}.</p> : null}
+      <div className="overflow-auto rounded-xl border border-slate-200">
+        <table className="w-full min-w-[820px] text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Área (ha)", "Semente própria (ha)", "Sem/m", "Bags", "Bags a comprar"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {[...groups.entries()].map(([key, list]) => {
+              const sum = list.reduce((acc, row) => ({ area: acc.area + row.area, own: acc.own + row.ownSeedArea, bags: acc.bags + row.bags, buy: acc.buy + row.bagsToBuy }), { area: 0, own: 0, bags: 0, buy: 0 });
+              const open = expanded.has(`dist|${key}`);
+              return (
+                <Fragment key={key}>
+                  <tr className="bg-emerald-50/50 font-semibold">
+                    <td className={td}><button aria-expanded={open} className="text-left" onClick={() => toggle(`dist|${key}`)} type="button">{open ? "▾" : "▸"} {list[0].variety} <span className="text-xs font-normal text-slate-500">({list.length} núcleo{list.length === 1 ? "" : "s"})</span></button></td>
+                    <td className={td}>{list[0].culture}</td>
+                    <td className={num}>{whole.format(sum.area)}</td>
+                    <td className={num}>{sum.own ? whole.format(sum.own) : "—"}</td>
+                    <td className={num}>{list.length === 1 && list[0].seedsPerMeter ? decimal.format(list[0].seedsPerMeter) : "—"}</td>
+                    <td className={num}>{decimal.format(sum.bags)}</td>
+                    <td className={num}>{decimal.format(sum.buy)}</td>
+                  </tr>
+                  {open
+                    ? list.map((row) => (
+                        <tr key={`${key}|${row.nucleus}`}>
+                          <td className={`${td} pl-8`}>{row.nucleus}</td>
+                          <td className={td} />
+                          <td className={num}>{whole.format(row.area)}</td>
+                          <td className={num}>{row.ownSeedArea ? whole.format(row.ownSeedArea) : "—"}</td>
+                          <td className={num}>{row.seedsPerMeter ? decimal.format(row.seedsPerMeter) : <span className="text-amber-700">sem sem/m</span>}</td>
+                          <td className={num}>{decimal.format(row.bags)}</td>
+                          <td className={num}>{decimal.format(row.bagsToBuy)}</td>
+                        </tr>
+                      ))
+                    : null}
+                </Fragment>
+              );
+            })}
+            {rows.length ? (
+              <tr className="border-t-2 border-slate-300 font-bold"><td className={td} colSpan={2}>Total</td><td className={num}>{whole.format(total.area)}</td><td /><td /><td className={num}>{decimal.format(total.bags)}</td><td className={num}>{decimal.format(total.buy)}</td></tr>
+            ) : (
+              <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={7}>Nenhum talhão com variedade nos filtros.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- fechamentos
+
+function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, setClosing, summary, toggle }: {
+  closings: SeedClosing[];
+  editing: boolean;
+  expanded: Set<string>;
+  nucleus: string;
+  onAdd: () => void;
+  onRemove: (id: string) => void;
+  setClosing: (id: string, changes: Partial<SeedClosing>) => void;
+  summary: ReturnType<typeof closingSummary>;
+  toggle: (key: string) => void;
+}) {
+  const scoped = summary.map((row) => {
+    if (!nucleus) return row;
+    const item = row.nuclei.find((entry) => entry.nucleus === nucleus);
+    return { ...row, plannedBags: item?.plannedBags ?? 0, closedBags: item?.closedBags ?? 0, missingBags: item?.missingBags ?? 0 };
+  });
+  const totals = scoped.reduce((sum, row) => ({ planned: sum.planned + row.plannedBags, closed: sum.closed + row.closedBags, missing: sum.missing + row.missingBags }), { planned: 0, closed: 0, missing: 0 });
+  const counts = scoped.reduce<Record<string, number>>((acc, row) => ({ ...acc, [row.status]: (acc[row.status] || 0) + 1 }), {});
+  const cards: [string, string, string][] = [
+    ["Bags a comprar", decimal.format(totals.planned), "slate"],
+    ["Bags fechados", decimal.format(totals.closed), "emerald"],
+    ["Falta fechar", decimal.format(totals.missing), totals.missing ? "rose" : "emerald"],
+    ["Variedades", `${counts.Fechada || 0} fechadas · ${counts.Parcial || 0} parciais · ${counts["Não fechada"] || 0} sem fechamento`, "slate"],
+  ];
+  return (
+    <div className="mt-3 space-y-4">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {cards.map(([label, value, tone]) => (
+          <div className={`rounded-xl border p-3 ${tone === "rose" ? "border-rose-200 bg-rose-50" : tone === "emerald" ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-slate-50"}`} key={label}>
+            <p className="text-xs font-semibold text-slate-600">{label}</p>
+            <p className="mt-1 text-lg font-bold">{value}</p>
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-slate-500">Planejado = bags a comprar da distribuição. Fechado = soma dos fechamentos abaixo, por variedade e núcleo. “Sem planejamento” indica fechamento de variedade que não está nos talhões.</p>
+      <div className="overflow-auto rounded-xl border border-slate-200">
+        <table className="w-full min-w-[820px] text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Planejado (bags)", "Fechado (bags)", "Falta fechar", "Situação", "Valor fechado"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {scoped.map((row) => {
+              const key = `fech|${row.culture}|${row.variety}`;
+              const open = expanded.has(key);
+              return (
+                <Fragment key={key}>
+                  <tr className="font-semibold">
+                    <td className={td}><button aria-expanded={open} className="text-left" onClick={() => toggle(key)} type="button">{open ? "▾" : "▸"} {row.variety}</button></td>
+                    <td className={td}>{row.culture}</td>
+                    <td className={num}>{decimal.format(row.plannedBags)}</td>
+                    <td className={num}>{decimal.format(row.closedBags)}</td>
+                    <td className={`${num} ${row.missingBags ? "text-rose-700" : "text-emerald-700"}`}>{decimal.format(row.missingBags)}</td>
+                    <td className={td}><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${statusTone[row.status]}`}>{row.status}</span></td>
+                    <td className={num}>{row.closedValue ? money.format(row.closedValue) : "—"}</td>
+                  </tr>
+                  {open
+                    ? row.nuclei
+                        .filter((item) => !nucleus || item.nucleus === nucleus)
+                        .map((item) => (
+                          <tr className="text-slate-700" key={`${key}|${item.nucleus}`}>
+                            <td className={`${td} pl-8`}>{item.nucleus}</td>
+                            <td className={td} />
+                            <td className={num}>{decimal.format(item.plannedBags)}</td>
+                            <td className={num}>{decimal.format(item.closedBags)}</td>
+                            <td className={`${num} ${item.missingBags ? "text-rose-700" : ""}`}>{decimal.format(item.missingBags)}</td>
+                            <td className={`${td} text-xs`}>{item.closedBags > item.plannedBags + 0.5 ? `fechado além: ${decimal.format(item.closedBags - item.plannedBags)} bags` : ""}</td>
+                            <td />
+                          </tr>
+                        ))
+                    : null}
+                </Fragment>
+              );
+            })}
+            {!scoped.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={7}>Nada planejado ou fechado nos filtros.</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+
+      <h3 className="pt-2 text-sm font-semibold">Fechamentos ({closings.length})</h3>
+      <div className="max-h-[520px] overflow-auto rounded-xl border border-slate-200">
+        <table className="w-full min-w-[1250px] text-sm">
+          <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Fornecedor", "Pedido", "Núcleo", "Variedade", "Bags", "Entregue", "Valor bag", "Valor total", "Vencimento", "Entrega", "Frete", "Local", "Vendedor", ""].map((head, index) => <th className={th} key={`${head}-${index}`}>{head}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {closings.map((row) =>
+              editing ? (
+                <tr key={row.id}>
+                  <td className="px-1 py-0.5"><input aria-label="Fornecedor" className={input} onChange={(event) => setClosing(row.id, { supplier: event.target.value })} value={row.supplier} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Pedido" className={input} onChange={(event) => setClosing(row.id, { order: event.target.value })} value={row.order} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Núcleo" className={input} list="sementes-nucleos" onChange={(event) => setClosing(row.id, { nucleus: event.target.value })} value={row.nucleus} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Variedade" className={input} list="sementes-variedades" onChange={(event) => setClosing(row.id, { variety: event.target.value })} value={row.variety} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Bags" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { bags: numberOrNull(event.target.value) ?? 0 })} value={numText(row.bags)} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Entregue" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { delivered: numberOrNull(event.target.value) })} value={numText(row.delivered)} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Valor do bag" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { bagPrice: numberOrNull(event.target.value) })} value={numText(row.bagPrice)} /></td>
+                  <td className={num}>{row.bagPrice ? money.format(row.bags * row.bagPrice) : "—"}</td>
+                  <td className="px-1 py-0.5"><input aria-label="Vencimento" className={input} onChange={(event) => setClosing(row.id, { dueDate: event.target.value })} type="date" value={row.dueDate} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Entrega" className={input} onChange={(event) => setClosing(row.id, { delivery: event.target.value })} value={row.delivery} /></td>
+                  <td className="px-1 py-0.5"><select aria-label="Frete" className={input} onChange={(event) => setClosing(row.id, { freight: event.target.value })} value={row.freight}><option value="">—</option><option>CIF</option><option>FOB</option></select></td>
+                  <td className="px-1 py-0.5"><input aria-label="Local de carregamento" className={input} onChange={(event) => setClosing(row.id, { pickup: event.target.value })} value={row.pickup} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Vendedor" className={input} onChange={(event) => setClosing(row.id, { seller: event.target.value })} value={row.seller} /></td>
+                  <td className="px-1"><button aria-label={`Remover fechamento ${row.order || row.variety}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => onRemove(row.id)} type="button">×</button></td>
+                </tr>
+              ) : (
+                <tr key={row.id}>
+                  <td className={td}>{row.supplier || "—"}</td>
+                  <td className={td}>{row.order || "—"}</td>
+                  <td className={td}>{row.nucleus || "—"}</td>
+                  <td className={`${td} font-medium`}>{row.variety}</td>
+                  <td className={num}>{decimal.format(row.bags)}</td>
+                  <td className={num}>{row.delivered === null ? "—" : decimal.format(row.delivered)}</td>
+                  <td className={num}>{fmtMoney(row.bagPrice)}</td>
+                  <td className={num}>{row.bagPrice ? money.format(row.bags * row.bagPrice) : "—"}</td>
+                  <td className={td}>{fmtDate(row.dueDate)}</td>
+                  <td className={td}>{row.delivery || "—"}</td>
+                  <td className={td}>{row.freight || "—"}</td>
+                  <td className={`${td} text-xs text-slate-600`}>{row.pickup || "—"}</td>
+                  <td className={`${td} text-xs text-slate-600`}>{row.seller || "—"}</td>
+                  <td />
+                </tr>
+              ),
+            )}
+            {!closings.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={14}>Nenhum fechamento nos filtros.</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+      {editing ? <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={onAdd} type="button">+ Fechamento</button> : null}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- sobras
+
+function LeftoversView({ base, editing, onAdd, onRemove, rows, setLeftover }: { base: PlotBase; editing: boolean; onAdd: () => void; onRemove: (id: string) => void; rows: SeedLeftover[]; setLeftover: (id: string, changes: Partial<SeedLeftover>) => void }) {
+  const estimates = rows.map((row) => ({ row, estimate: leftoverEstimate(row, base.varieties) }));
+  const totals = estimates.reduce((sum, { row, estimate }) => ({ kg: sum.kg + (row.kg || 0), ha: sum.ha + (estimate.hectares || 0), bags: sum.bags + estimate.bags }), { kg: 0, ha: 0, bags: 0 });
+  const pending = rows.filter((row) => /CONFIRMAR/i.test(row.status)).length;
+  const cards: [string, string][] = [
+    ["Sobra informada", `${whole.format(totals.kg)} kg`],
+    ["Equivale a", `${whole.format(totals.ha)} ha`],
+    ["Em bags padrão", decimal.format(totals.bags)],
+    ["A confirmar", `${pending} linha(s)`],
+  ];
+  return (
+    <div className="mt-3 space-y-3">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {cards.map(([label, value]) => (
+          <div className={`rounded-xl border p-3 ${label === "A confirmar" && pending ? "border-amber-200 bg-amber-50" : "border-slate-200 bg-slate-50"}`} key={label}>
+            <p className="text-xs font-semibold text-slate-600">{label}</p>
+            <p className="mt-1 text-lg font-bold">{value}</p>
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-slate-500">
+        Preenchido conforme a comunicação das fazendas. Hectares e bags saem do peso: sementes = kg × 1.000.000 ÷ PMS (g), padrão {defaultThousandSeedWeight} g e editável por linha.{editing ? "" : " Para preencher, use Editar no topo da tela."}
+      </p>
+      <div className="overflow-auto rounded-xl border border-slate-200">
+        <table className="w-full min-w-[980px] text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Núcleo", "Variedade", "Kg", "PMS (g)", "Sem/m", "Hectares", "Bags", "Situação", "Observação", ""].map((head, index) => <th className={th} key={`${head}-${index}`}>{head}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {estimates.map(({ row, estimate }) =>
+              editing ? (
+                <tr key={row.id}>
+                  <td className="px-1 py-0.5"><input aria-label="Núcleo" className={input} list="sementes-nucleos" onChange={(event) => setLeftover(row.id, { nucleus: event.target.value })} value={row.nucleus} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Variedade" className={input} list="sementes-variedades" onChange={(event) => setLeftover(row.id, { variety: event.target.value })} value={row.variety} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Quilos" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setLeftover(row.id, { kg: numberOrNull(event.target.value) })} value={numText(row.kg)} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="PMS em gramas" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setLeftover(row.id, { thousandSeedWeight: numberOrNull(event.target.value) ?? defaultThousandSeedWeight })} value={numText(row.thousandSeedWeight)} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Sementes por metro" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setLeftover(row.id, { seedsPerMeter: numberOrNull(event.target.value) })} placeholder={estimate.rate ? numText(estimate.rate) : ""} value={numText(row.seedsPerMeter)} /></td>
+                  <td className={num}>{estimate.hectares === null ? "—" : decimal.format(estimate.hectares)}</td>
+                  <td className={num}>{decimal.format(estimate.bags)}</td>
+                  <td className="px-1 py-0.5"><select aria-label="Situação" className={input} onChange={(event) => setLeftover(row.id, { status: event.target.value })} value={row.status}>{["Informada", "A confirmar", "Sem sobra", "Transferida", row.status].filter((v, i, list) => v && list.indexOf(v) === i).map((item) => <option key={item}>{item}</option>)}</select></td>
+                  <td className="px-1 py-0.5"><input aria-label="Observação" className={input} onChange={(event) => setLeftover(row.id, { note: event.target.value })} value={row.note} /></td>
+                  <td className="px-1"><button aria-label={`Remover sobra ${row.nucleus} ${row.variety}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => onRemove(row.id)} type="button">×</button></td>
+                </tr>
+              ) : (
+                <tr key={row.id}>
+                  <td className={td}>{row.nucleus || "—"}</td>
+                  <td className={`${td} font-medium`}>{row.variety || "—"}</td>
+                  <td className={num}>{row.kg ? whole.format(row.kg) : "—"}</td>
+                  <td className={num}>{decimal.format(row.thousandSeedWeight)}</td>
+                  <td className={num}>{estimate.rate ? decimal.format(estimate.rate) : "—"}</td>
+                  <td className={num}>{estimate.hectares === null ? "—" : decimal.format(estimate.hectares)}</td>
+                  <td className={num}>{row.kg ? decimal.format(estimate.bags) : "—"}</td>
+                  <td className={td}><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${/CONFIRMAR/i.test(row.status) ? "bg-amber-100 text-amber-900" : row.kg ? "bg-emerald-100 text-emerald-900" : "bg-slate-100 text-slate-700"}`}>{row.status || "—"}</span></td>
+                  <td className={`${td} text-xs text-slate-600`}>{row.note || "—"}</td>
+                  <td />
+                </tr>
+              ),
+            )}
+            {!rows.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={10}>Nenhuma sobra informada nos filtros.</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+      {editing ? <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={onAdd} type="button">+ Sobra</button> : null}
+    </div>
+  );
+}

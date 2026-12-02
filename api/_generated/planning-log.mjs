@@ -145,6 +145,15 @@ function diffPlotBase(before, after) {
 		]) if (!same(old[field], variety[field])) changes.push(`Catálogo · ${variety.name} · ${label}: ${fmt(old[field])} → ${fmt(variety[field])}`);
 	}
 	for (const variety of before.varieties) if (!after.varieties.some((item) => vKey(item) === vKey(variety))) changes.push(`Variedade retirada do catálogo: ${variety.name}`);
+	for (const [field, label] of [
+		["seedQuotes", "Cotações de semente"],
+		["seedClosings", "Fechamentos de semente"],
+		["seedLeftovers", "Sobras de semente"]
+	]) {
+		const old = before[field] || [];
+		const now = after[field] || [];
+		if (!same(old, now)) changes.push(`${label}: ${old.length} → ${now.length} linha(s)${old.length === now.length ? " (valores alterados)" : ""}`);
+	}
 	return limit(changes.length ? changes : ["Salvo sem alterações de conteúdo"]);
 }
 //#endregion

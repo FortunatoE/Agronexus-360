@@ -1,4 +1,5 @@
 // Arquivo gerado por `npm run build:server`. Não edite à mão.
+import { normalizeSeedData } from "./seed-plan.mjs";
 //#region lib/plot-base.ts
 var PlotBaseValidationError = class extends Error {
 	constructor(..._args) {
@@ -222,7 +223,8 @@ function normalizeBase(input) {
 	return {
 		season: clean(value.season, 20) || "2026/2027",
 		plots,
-		varieties
+		varieties,
+		...normalizeSeedData(value)
 	};
 }
 function findVariety(varieties, name) {

@@ -2,6 +2,7 @@
 // talhão da safra, o sistema, a variedade e a tecnologia da soja e da
 // safrinha, datas e população; mais o catálogo de variedades.
 // Usado pela tela e pelo servidor.
+import { normalizeSeedData, type SeedData } from "./seed-plan";
 
 export type BasePlot = {
   id: string;
@@ -29,7 +30,8 @@ export type BasePlot = {
   ownSeed: boolean;
 };
 export type BaseVariety = { name: string; nameBJ: string; culture: string; tech: string; seedsPerMeter: number | null; sts: boolean | null; cycle: number | null };
-export type PlotBase = { season: string; plots: BasePlot[]; varieties: BaseVariety[] };
+// Sementes (cotações, fechamentos e sobras) ficam no mesmo documento da base.
+export type PlotBase = { season: string; plots: BasePlot[]; varieties: BaseVariety[] } & SeedData;
 export type StoredPlotBase = PlotBase & { revision: number; updatedBy: string; updatedAt: string };
 
 export class PlotBaseValidationError extends Error {
@@ -151,7 +153,7 @@ export function normalizeBase(input: unknown): PlotBase {
     if (names.has(key)) throw new PlotBaseValidationError(`Variedade repetida no catálogo: ${variety.name}.`);
     names.add(key);
   }
-  return { season: clean(value.season, 20) || "2026/2027", plots, varieties };
+  return { season: clean(value.season, 20) || "2026/2027", plots, varieties, ...normalizeSeedData(value) };
 }
 
 export function findVariety(varieties: BaseVariety[], name: string) {

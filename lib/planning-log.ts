@@ -151,5 +151,11 @@ export function diffPlotBase(before: PlotBase | null, after: PlotBase): string[]
     }
   }
   for (const variety of before.varieties) if (!after.varieties.some((item) => vKey(item) === vKey(variety))) changes.push(`Variedade retirada do catálogo: ${variety.name}`);
+  // Sementes: contagem e alterações por lista (o detalhe fica nas versões).
+  for (const [field, label] of [["seedQuotes", "Cotações de semente"], ["seedClosings", "Fechamentos de semente"], ["seedLeftovers", "Sobras de semente"]] as const) {
+    const old = before[field] || [];
+    const now = after[field] || [];
+    if (!same(old, now)) changes.push(`${label}: ${old.length} → ${now.length} linha(s)${old.length === now.length ? " (valores alterados)" : ""}`);
+  }
   return limit(changes.length ? changes : ["Salvo sem alterações de conteúdo"]);
 }

@@ -1,0 +1,94 @@
+// Sementes da base de talhões: bags, fechado × falta, cotações, sobras e leitura da planilha.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { normalizeBase } from "../api/_generated/plot-base.mjs";
+import { analyzeQuotes, closingSummary, leftoverEstimate, parseSeedWorkbook, seedDistribution } from "../api/_generated/seed-plan.mjs";
+
+const varieties = [
+  { name: "SOJA A", nameBJ: "SOJA A BJ", culture: "SOJA", seedsPerMeter: 15 },
+  { name: "ALGO B", nameBJ: "", culture: "ALGODÃO", seedsPerMeter: 7 },
+];
+const plot = (changes) => ({ nucleus: "NC-1", area: 100, system: "SOJA", soy: "", safrinha: "", seedsPerMeter: null, ownSeed: false, ...changes });
+
+test("bags por variedade e núcleo: soja 0,45 m e 5 milhões; algodão 0,90 m, 200 mil e sem semente própria", () => {
+  const rows = seedDistribution([
+    plot({ soy: "SOJA A", area: 450 }),
+    plot({ soy: "soja a bj", area: 150, seedsPerMeter: 12 }),
+    plot({ soy: "SOJA A", nucleus: "NC-2", area: 300 }),
+    plot({ system: "SOJA + ALGODÃO", safrinha: "ALGO B", area: 1344 }),
+    plot({ system: "SOJA + ALGODÃO", safrinha: "ALGO B", area: 135, ownSeed: true }),
+  ], varieties);
+  const soy = rows.find((row) => row.culture === "SOJA" && row.nucleus === "NC-1");
+  // 450 ha × 333.333 + 150 ha × 266.667 = 190 milhões de sementes → 38 bags.
+  assert.equal(soy.variety, "SOJA A", "nome BJ vira o padrão do catálogo");
+  assert.equal(soy.bags, 38);
+  const cotton = rows.find((row) => row.culture === "ALGODÃO");
+  assert.equal(cotton.area, 1479);
+  assert.equal(cotton.ownSeedArea, 135);
+  assert.equal(cotton.bagsToBuy, 522.67, "1.344 ha × 77.778 ÷ 200 mil");
+});
+
+test("fechado × falta por variedade, convertendo embalagem e marcando fechamento sem planejamento", () => {
+  const distribution = seedDistribution([plot({ soy: "SOJA A", area: 450 }), plot({ soy: "SOJA A", nucleus: "NC-2", area: 150 })], varieties);
+  const summary = closingSummary(distribution, [
+    { nucleus: "NC-1", variety: "SOJA A", bags: 30, seedsPerBag: 5_000_000, bagPrice: 8000 },
+    { nucleus: "NC-2", variety: "SOJA A BJ", bags: 25, seedsPerBag: 2_000_000, bagPrice: 3000 },
+    { nucleus: "NC-1", variety: "OUTRA", bags: 10, seedsPerBag: 5_000_000, bagPrice: 7000 },
+  ], varieties);
+  const a = summary.find((row) => row.variety === "SOJA A");
+  assert.deepEqual([a.plannedBags, a.closedBags, a.missingBags, a.status, a.closedValue], [40, 40, 0, "Fechada", 315000]);
+  assert.deepEqual(a.nuclei.map((n) => [n.nucleus, n.plannedBags, n.closedBags]), [["NC-1", 30, 30], ["NC-2", 10, 10]]);
+  assert.equal(summary.find((row) => row.variety === "OUTRA").status, "Sem planejamento");
+  const partial = closingSummary(distribution, [{ nucleus: "NC-1", variety: "SOJA A", bags: 12, seedsPerBag: 5_000_000 }], varieties)[0];
+  assert.deepEqual([partial.missingBags, partial.status], [28, "Parcial"]);
+});
+
+test("cotações: mais barato pelo custo do bag com frete; compensa mais pelo custo trazido a hoje", () => {
+  const quote = (changes) => ({ id: changes.supplier, variety: "SOJA A", status: "", seedsPerMeter: null, seedsPerBag: 5_000_000, freight: "CIF", freightPerBag: null, dueDate: "", pickup: "", note: "", ...changes });
+  const rows = analyzeQuotes([
+    quote({ supplier: "F1", bagPrice: 7300, freight: "FOB", freightPerBag: 135, dueDate: "2027-01-01" }),
+    quote({ supplier: "F2", bagPrice: 7500, dueDate: "2027-12-01" }),
+    quote({ supplier: "F3", bagPrice: 7000, freight: "FOB", dueDate: "2027-01-01" }),
+    quote({ supplier: "F4", bagPrice: 7100 }),
+  ], varieties, 0.02, new Date("2026-12-01T00:00:00Z"));
+  const by = Object.fromEntries(rows.map((row) => [row.supplier, row]));
+  assert.equal(by.F1.totalBag, 7435);
+  assert.equal(by.F1.costPerHa, 495.67, "7.435 ÷ (5 milhões ÷ 333.333)");
+  assert.equal(by.F3.missing, "Falta cotar o frete");
+  assert.equal(by.F4.cheapest, true, "sem vencimento ainda concorre ao mais barato");
+  assert.equal(by.F4.best, false, "mas não ao que compensa mais");
+  assert.equal(by.F2.best, true, "pagar 12 meses depois compensa a 2% a.m.");
+});
+
+test("sobra: hectares e bags a partir do peso e do PMS", () => {
+  const estimate = leftoverEstimate({ variety: "SOJA A", kg: 650, thousandSeedWeight: 170, seedsPerMeter: 14.5 }, varieties);
+  assert.equal(estimate.hectares, 11.87);
+  assert.equal(estimate.bags, 0.76);
+});
+
+test("planilha: lê cotação, fechamento e sobra pelos cabeçalhos", () => {
+  const parsed = parseSeedWorkbook([
+    { name: "SEM SOJA - COTAÇÃO", rows: [[null, "SAFRA"], [], [null, "VARIEDADE", "FORNECEDOR", "STATUS", "SEM / M", "TIPO", "QTD BAG", "VALOR BAG", "LOGISTICA ", "FRETE", "FRETE / BAG", "1º VENC", "LOCAL RETIRADA"], [null, "SOJA A ", "F1", "FECHADO", 15, "5MM", 5000000, 8000, "", "FOB", 135, new Date("2026-05-25T00:00:00Z"), "NOVA MUTUM - MT"], [null, "SOJA A", "F2", "", 15, "5MM", null, null]] },
+    { name: "SEM SOJA - COTAÇÃO (2)", rows: [] },
+    { name: "SEM SOJA - FECHAMENTO", rows: [[], ["FORNECEDOR ", "PEDIDOS ", "UNIDADES ", "VARIEDADE FORNECEDOR", "VARIEDADE SAP ", "QTD. BAG", "ENTREGUE", "TIPO EMBALAGEM", "SEM BAG", "VALOR BAG", "VENCIMENTO", "DATA ENTREGA ", "FRETE"], ["F1", 4501, "NC-1", "SOJA A FORN", "SOJA A", 70, 70, "5MM", 5000000, 7874, "30/06/2026", "01 a 07/09", "CIF"]] },
+    { name: "SEM SOJA -SOBRA SEMENTE", rows: [["CONTROLE"], [], ["NUCLEO", "VARIEDADE", "KG", "SEM/M", "SEM/HÁ", "HECTARES", "OBSERVAÇÃO"], ["NC-1", "SOJA A", 650, 14.5, 322222.22, 11.8655, ""], ["NC-2", "SOJA A", null, 12, 266666.67, 0, "FALTA CONFIRMAR"]] },
+  ]);
+  assert.equal(parsed.found.length, 3);
+  assert.equal(parsed.seedQuotes.length, 1, "linha sem preço fica de fora");
+  assert.deepEqual([parsed.seedQuotes[0].variety, parsed.seedQuotes[0].freight, parsed.seedQuotes[0].dueDate, parsed.seedQuotes[0].pickup], ["SOJA A", "FOB", "2026-05-25", "NOVA MUTUM - MT"]);
+  assert.deepEqual([parsed.seedClosings[0].variety, parsed.seedClosings[0].order, parsed.seedClosings[0].dueDate, parsed.seedClosings[0].bags], ["SOJA A", "4501", "2026-06-30", 70]);
+  assert.deepEqual(parsed.seedLeftovers.map((row) => [row.nucleus, row.kg, row.thousandSeedWeight, row.status]), [["NC-1", 650, 170, "Informada"], ["NC-2", null, 170, "A confirmar"]]);
+});
+
+test("a base guarda as listas de sementes e descarta linhas vazias", () => {
+  const base = normalizeBase({
+    plots: [{ nucleus: "NC-1", farm: "F", plot: "T-1", area: 10, soy: "SOJA A" }],
+    seedQuotes: [{ variety: "SOJA A", supplier: "F1", bagPrice: "8.000,50", freight: "fob" }, { variety: "", supplier: "" }],
+    seedClosings: [{ variety: "SOJA A", nucleus: "NC-1", bags: 10, seedsPerBag: "5MM" }, { variety: "SOJA A", bags: 0 }],
+    seedLeftovers: [{ nucleus: "NC-1", variety: "SOJA A", kg: 100 }],
+  });
+  assert.deepEqual([base.seedQuotes.length, base.seedQuotes[0].bagPrice, base.seedQuotes[0].freight], [1, 8000.5, "FOB"]);
+  assert.deepEqual([base.seedClosings.length, base.seedClosings[0].seedsPerBag], [1, 5_000_000]);
+  assert.equal(base.seedLeftovers[0].thousandSeedWeight, 170);
+  assert.deepEqual(normalizeBase({ plots: [] }).seedQuotes, [], "base antiga sem sementes continua válida");
+});

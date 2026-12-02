@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PlanningLog } from "@/components/planning-log";
+import { SeedPlanView } from "@/components/seed-plan";
+import { analyzeQuotes, closingSummary, leftoverEstimate, seedDistribution } from "@/lib/seed-plan";
 import {
   commonValue,
   findVariety,
@@ -17,7 +19,7 @@ import {
 } from "@/lib/plot-base";
 
 type Version = { revision: number; plots: number; area: number; updatedBy: string; updatedAt: string };
-type Tab = "talhoes" | "resumo" | "catalogo";
+type Tab = "talhoes" | "resumo" | "catalogo" | "sementes";
 
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const shortDate = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", timeZone: "UTC" });
@@ -68,6 +70,13 @@ async function exportBase(base: PlotBase) {
   XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(summary("Soja", (plot) => plot.soy)), "Resumo soja");
   XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(summary("Safrinha", (plot) => plot.safrinha)), "Resumo safrinha");
   XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(summary("Sistema", (plot) => plot.system)), "Resumo sistemas");
+  // Sementes: distribuição em bags, fechado × falta, cotações e sobras.
+  const distribution = seedDistribution(base.plots, base.varieties);
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(distribution.map((row) => ({ Cultura: row.culture, Variedade: row.variety, Núcleo: row.nucleus, "Área (ha)": row.area, "Semente própria (ha)": row.ownSeedArea, "Sem/m": row.seedsPerMeter ?? "", Bags: row.bags, "Bags a comprar": row.bagsToBuy }))), "Sementes bags");
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(closingSummary(distribution, base.seedClosings ?? [], base.varieties).flatMap((row) => row.nuclei.map((item) => ({ Cultura: row.culture, Variedade: row.variety, Situação: row.status, Núcleo: item.nucleus, "Planejado (bags)": item.plannedBags, "Fechado (bags)": item.closedBags, "Falta fechar": item.missingBags })))), "Sementes fechado x falta");
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(analyzeQuotes(base.seedQuotes ?? [], base.varieties, 0.01, new Date()).map((row) => ({ Variedade: row.variety, Fornecedor: row.supplier, Status: row.status, "Sem/m": row.rate ?? "", "Valor bag": row.bagPrice ?? "", Frete: row.freight, "Frete/bag": row.freightPerBag ?? "", "Custo bag": row.totalBag ?? "", "Custo/ha": row.costPerHa ?? "", "1º vencimento": row.dueDate, "Custo hoje (1% a.m.)": row.presentBag ?? "", "Mais barato": row.cheapest ? "SIM" : "", "Compensa mais": row.best ? "SIM" : "", Local: row.pickup, Pendência: row.missing }))), "Sementes cotações");
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet((base.seedClosings ?? []).map((row) => ({ Fornecedor: row.supplier, Pedido: row.order, Núcleo: row.nucleus, Variedade: row.variety, Bags: row.bags, Entregue: row.delivered ?? "", "Sementes/bag": row.seedsPerBag, "Valor bag": row.bagPrice ?? "", Vencimento: row.dueDate, Entrega: row.delivery, Frete: row.freight, Local: row.pickup, Vendedor: row.seller }))), "Sementes fechamentos");
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet((base.seedLeftovers ?? []).map((row) => { const estimate = leftoverEstimate(row, base.varieties); return { Núcleo: row.nucleus, Variedade: row.variety, Kg: row.kg ?? "", "PMS (g)": row.thousandSeedWeight, "Sem/m": estimate.rate ?? "", Hectares: estimate.hectares ?? "", Bags: estimate.bags, Situação: row.status, Observação: row.note }; })), "Sementes sobras");
   XLSX.writeFile(book, `base-talhoes-variedades-${base.season.replace("/", "-")}.xlsx`);
 }
 
@@ -298,7 +307,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
           ))}
 
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Visão">
-            {([["talhoes", `Talhões (${groupDivisions(plots).length})`], ["resumo", "Resumo"], ["catalogo", `Catálogo de variedades (${current.varieties.length})`]] as [Tab, string][]).map(([key, label]) => (
+            {([["talhoes", `Talhões (${groupDivisions(plots).length})`], ["resumo", "Resumo"], ["catalogo", `Catálogo de variedades (${current.varieties.length})`], ["sementes", "Sementes"]] as [Tab, string][]).map(([key, label]) => (
               <button aria-selected={tab === key} className={`rounded-xl px-4 py-2 text-sm font-bold ${tab === key ? "bg-emerald-800 text-white" : "border border-slate-300 bg-white text-slate-700"}`} key={key} onClick={() => setTab(key)} role="tab" type="button">{label}</button>
             ))}
           </div>
@@ -481,6 +490,8 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
               {draft ? <button className="mt-2 rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => setDraft({ ...draft, varieties: [...draft.varieties, { name: "", nameBJ: "", culture: "SOJA", tech: "", seedsPerMeter: null, sts: null, cycle: null }] })} type="button">+ Variedade</button> : null}
             </section>
           ) : null}
+
+          {tab === "sementes" ? <SeedPlanView base={current} editing={Boolean(draft)} onChange={(changes) => draft && setDraft({ ...draft, ...changes })} /> : null}
         </>
       ) : null}
     </section>
