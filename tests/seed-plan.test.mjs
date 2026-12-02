@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeBase } from "../api/_generated/plot-base.mjs";
-import { analyzeQuotes, closingSummary, leftoverEstimate, parseSeedWorkbook, normalizePackaging, plannedVarietyKeys, quoteCoverage, seedDistribution, varietyKey } from "../api/_generated/seed-plan.mjs";
+import { analyzeQuotes, closingMetrics, closingSummary, leftoverEstimate, normalizeOwnSeed, normalizePackaging, parseSeedWorkbook, plannedVarietyKeys, quoteCoverage, seedDistribution, varietyKey } from "../api/_generated/seed-plan.mjs";
 
 const varieties = [
   { name: "SOJA A", nameBJ: "SOJA A BJ", culture: "SOJA", seedsPerMeter: 15 },
@@ -161,4 +161,21 @@ test("premissa de embalagem: aceita 5MM/200K, muda os bags e converte o fechado"
   const [row] = closingSummary(distribution, [{ nucleus: "NC-1", variety: "SOJA A", bags: 10, seedsPerBag: 5_000_000 }], varieties, packaging);
   // 200 milhões ÷ 2,5 milhões = 80 bags planejados; 10 bags de 5 milhões = 20 bags de 2,5 milhões fechados.
   assert.deepEqual([row.plannedBags, row.closedBags, row.missingBags], [80, 20, 60]);
+});
+
+test("fechamento: sem/ha, área de plantio, ha/embalagem, custo/ha e andamento da entrega", () => {
+  const closing = { culture: "SOJA", variety: "SOJA A", bags: 70, delivered: 35, seedsPerBag: 5_000_000, bagPrice: 7874, seedsPerMeter: null };
+  const metric = closingMetrics(closing, varieties);
+  // catálogo 15 sem/m ÷ 0,45 m = 333.333/ha; 5 milhões ÷ 333.333 = 15 ha por bag.
+  assert.deepEqual([metric.rate, metric.seedsPerHa, metric.haPerBag, metric.area, metric.costPerHa, metric.totalValue, metric.deliveredShare], [15, 333333.33, 15, 1050, 524.93, 551180, 0.5]);
+  const parsed = parseSeedWorkbook([{ name: "SEM SOJA - FECHAMENTO", rows: [["FORNECEDOR", "PEDIDOS", "FAZENDA", "UNIDADES", "VARIEDADE", "QTD. EMBALAGEM", "VALOR EMBALAGEM", "VENDEDOR", "CONTATO", "SEM / M"], ["F1", 1, "FAZ A", "NC-1", "SOJA A", 10, 7000, "JOÃO", "(65) 99999-0000", 14]] }]);
+  assert.deepEqual([parsed.seedClosings[0].farm, parsed.seedClosings[0].bags, parsed.seedClosings[0].bagPrice, parsed.seedClosings[0].sellerPhone, parsed.seedClosings[0].seedsPerMeter], ["FAZ A", 10, 7000, "(65) 99999-0000", 14]);
+});
+
+test("premissa Sem. BE: só as culturas marcadas descontam a semente própria", () => {
+  assert.deepEqual(normalizeOwnSeed(undefined), { SOJA: false, ALGODÃO: true, MILHO: false });
+  const plots = [plot({ soy: "SOJA A", area: 100, ownSeed: true })];
+  assert.equal(seedDistribution(plots, varieties)[0].ownSeedArea, 0, "soja não desconta por padrão");
+  const flagged = seedDistribution(plots, varieties, undefined, undefined, { SOJA: true, ALGODÃO: true, MILHO: false })[0];
+  assert.deepEqual([flagged.ownSeedArea, flagged.bagsToBuy], [100, 0]);
 });

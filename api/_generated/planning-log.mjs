@@ -165,6 +165,9 @@ function diffPlotBase(before, after) {
 		const oldPack = before.seedPackaging?.[culture];
 		const newPack = after.seedPackaging?.[culture];
 		if (oldPack !== void 0 && newPack !== void 0 && oldPack !== newPack) changes.push(`Embalagem ${label}: ${fmt(oldPack)} → ${fmt(newPack)} sementes`);
+		const oldOwn = before.seedOwnSeed?.[culture];
+		const newOwn = after.seedOwnSeed?.[culture];
+		if (oldOwn !== void 0 && newOwn !== void 0 && oldOwn !== newOwn) changes.push(`Sem. BE ${label}: ${newOwn ? "passa a descontar" : "deixa de descontar"} a área de semente própria`);
 	}
 	return limit(changes.length ? changes : ["Salvo sem alterações de conteúdo"]);
 }

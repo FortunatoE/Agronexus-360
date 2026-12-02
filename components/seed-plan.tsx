@@ -8,9 +8,11 @@ import type { PlotBase } from "@/lib/plot-base";
 import {
   analyzeQuotes,
   catalogEntry,
+  closingMetrics,
   closingSummary,
   defaultThousandSeedWeight,
   leftoverEstimate,
+  normalizeOwnSeed,
   normalizePackaging,
   normalizeSpacing,
   parseSeedWorkbook,
@@ -74,10 +76,26 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
   // Base salva antes do espaçamento existir vem sem ele: usa o padrão.
   const spacing = useMemo(() => normalizeSpacing(base.seedSpacing), [base.seedSpacing]);
   const packaging = useMemo(() => normalizePackaging(base.seedPackaging), [base.seedPackaging]);
+  const ownSeed = useMemo(() => normalizeOwnSeed(base.seedOwnSeed), [base.seedOwnSeed]);
+  // Volume em bags/sacos: na embalagem padrão de cada cultura ou numa embalagem das premissas; com decimais ou arredondado para cima.
+  const [volumePack, setVolumePack] = useState("");
+  const [roundUp, setRoundUp] = useState(false);
+  const packOptions = useMemo(() => {
+    const options = new Map<number, string>();
+    for (const row of premiseRows) if (!options.has(packaging[row.culture])) options.set(packaging[row.culture], `${seedCode(packaging[row.culture])} (${row.pack})`);
+    return [...options.entries()].sort((a, b) => b[0] - a[0]);
+  }, [packaging]);
+  const targetPack = volumePack && packOptions.some(([value]) => String(value) === volumePack) ? Number(volumePack) : null;
+  const volume = (bags: number, culture: string) => {
+    const value = targetPack ? (bags * (packaging[culture] ?? targetPack)) / targetPack : bags;
+    return roundUp ? Math.ceil(value - 1e-9) : Math.round(value * 100) / 100;
+  };
+  const fmtVolume = (value: number) => (roundUp ? integer.format(value) : decimal.format(value));
+  const volumeUnit = targetPack ? `${packOptions.find(([value]) => value === targetPack)?.[1].replace(/^.*\((.*)\)$/, "$1") === "bag" ? "bags" : "sacos"} de ${seedCode(targetPack)}` : "bags/sacos";
   const quotes = useMemo(() => base.seedQuotes ?? [], [base.seedQuotes]);
   const closings = useMemo(() => base.seedClosings ?? [], [base.seedClosings]);
   const leftovers = useMemo(() => base.seedLeftovers ?? [], [base.seedLeftovers]);
-  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties, spacing, packaging), [base.plots, packaging, spacing, base.varieties]);
+  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties, spacing, packaging, ownSeed), [base.plots, ownSeed, packaging, spacing, base.varieties]);
   const summary = useMemo(() => closingSummary(distribution, closings, base.varieties, packaging), [closings, distribution, packaging, base.varieties]);
   const monthlyRate = (numberOrNull(rate) ?? 0) / 100;
   const dollarRate = numberOrNull(dollar);
@@ -108,7 +126,32 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
     });
   const planned = useMemo(() => plannedVarietyKeys(distribution, base.varieties), [base.varieties, distribution]);
   const isPlanned = (culture: string, variety: string) => planned.has(varietyKey(base.varieties, culture, variety));
-  const setClosing = (id: string, changes: Partial<SeedClosing>) => onChange({ seedClosings: closings.map((row) => (row.id === id ? { ...row, ...changes } : row)) });
+  // Fazenda da base preenche o núcleo; variedade do catálogo preenche o sem/m (sem apagar o digitado).
+  const farmNucleus = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const plot of base.plots) if (plot.farm && plot.nucleus) map.set(plainName(plot.farm), new Set([...(map.get(plainName(plot.farm)) || []), plot.nucleus]));
+    return map;
+  }, [base.plots]);
+  const farms = useMemo(() => [...new Set(base.plots.map((plot) => plot.farm).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")), [base.plots]);
+  const setClosing = (id: string, changes: Partial<SeedClosing>) =>
+    onChange({
+      seedClosings: closings.map((row) => {
+        if (row.id !== id) return row;
+        const next = { ...row, ...changes };
+        if (changes.farm !== undefined) {
+          const nuclei = farmNucleus.get(plainName(changes.farm));
+          if (nuclei?.size === 1) next.nucleus = [...nuclei][0];
+        }
+        if (changes.variety !== undefined) {
+          const before = catalogEntry(base.varieties, row.variety);
+          const after = catalogEntry(base.varieties, changes.variety);
+          const typedByHand = row.seedsPerMeter !== null && row.seedsPerMeter !== (before?.seedsPerMeter ?? null);
+          if (after?.seedsPerMeter && !typedByHand) next.seedsPerMeter = after.seedsPerMeter;
+          if (after?.culture) next.culture = after.culture;
+        }
+        return next;
+      }),
+    });
   const setLeftover = (id: string, changes: Partial<SeedLeftover>) => onChange({ seedLeftovers: leftovers.map((row) => (row.id === id ? { ...row, ...changes } : row)) });
   const toggle = (key: string) =>
     setExpanded((current) => {
@@ -137,7 +180,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
 
   const tabs: [View, string][] = [
     ["cotacoes", `Cotações (${quotes.length})`],
-    ["distribuicao", "Distribuição em bags"],
+    ["distribuicao", "Distribuição"],
     ["fechamentos", "Fechado × falta fechar"],
     ["sobras", `Sobra de semente (${leftovers.filter((row) => row.kg).length})`],
     ["premissas", "Premissas"],
@@ -155,6 +198,8 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
         <label className="grid gap-1 text-xs font-semibold">Cultura<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setCulture(event.target.value)} value={culture}><option value="SOJA">Soja</option><option value="ALGODÃO">Algodão</option><option value="MILHO">Milho</option><option value="">Todas</option></select></label>
         {view !== "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Núcleo<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setNucleus(event.target.value)} value={nucleus}><option value="">Todos</option>{nuclei.map((item) => <option key={item}>{item}</option>)}</select></label> : null}
         <label className="grid gap-1 text-xs font-semibold">Variedade ou fornecedor<input className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setSearch(event.target.value)} placeholder="Digite para filtrar" value={search} /></label>
+        {view === "distribuicao" || view === "fechamentos" ? <label className="grid gap-1 text-xs font-semibold">Ver em<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setVolumePack(event.target.value)} value={targetPack ? volumePack : ""}><option value="">Embalagem de cada cultura</option>{packOptions.map(([value, label]) => <option key={value} value={String(value)}>{label}</option>)}</select></label> : null}
+        {view === "distribuicao" || view === "fechamentos" ? <label className="grid gap-1 text-xs font-semibold">Volume<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setRoundUp(event.target.value === "cima")} value={roundUp ? "cima" : "decimais"}><option value="decimais">Com casas decimais</option><option value="cima">Arredondar para cima</option></select></label> : null}
         {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Planejamento<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setPlanning(event.target.value as "" | "sim" | "nao")} value={planning}><option value="">Todas</option><option value="sim">Planejadas</option><option value="nao">Sem planejamento</option></select></label> : null}
         {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Taxa (% a.m.)<input className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" inputMode="decimal" onChange={(event) => setRate(event.target.value)} value={rate} /></label> : null}
         {view === "cotacoes" ? <label className="grid gap-1 text-xs font-semibold">Dólar (R$ por US$)<input className={`w-28 rounded-lg border px-2 py-1.5 text-sm font-normal ${hasDollarQuotes && !dollarRate ? "border-amber-400 bg-amber-50" : "border-slate-300"}`} inputMode="decimal" onChange={(event) => setDollar(event.target.value)} placeholder="ex.: 5,40" value={dollar} /></label> : null}
@@ -182,15 +227,20 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
         />
       ) : null}
 
-      {view === "distribuicao" ? <DistributionView expanded={expanded} rows={distribution.filter((row) => cultureOk(row.culture) && (!nucleus || row.nucleus === nucleus) && matches(row.variety))} toggle={toggle} /> : null}
+      {view === "distribuicao" ? <DistributionView expanded={expanded} fmtVolume={fmtVolume} rows={distribution.filter((row) => cultureOk(row.culture) && (!nucleus || row.nucleus === nucleus) && matches(row.variety)).map((row) => ({ ...row, bags: volume(row.bags, row.culture), bagsToBuy: volume(row.bagsToBuy, row.culture) }))} toggle={toggle} unit={volumeUnit} /> : null}
 
       {view === "fechamentos" ? (
         <ClosingsView
+          fmtVolume={fmtVolume}
+          unit={volumeUnit}
+          volume={volume}
+          catalogRate={(variety) => catalogEntry(base.varieties, variety)?.seedsPerMeter ?? null}
+          metrics={(row) => closingMetrics(row, base.varieties, spacing)}
           closings={closings.filter((row) => (!culture || (row.culture || "SOJA") === culture) && (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.supplier))}
           editing={editing}
           expanded={expanded}
           nucleus={nucleus}
-          onAdd={() => onChange({ seedClosings: [...closings, { id: newId("fechamento"), culture: culture || "SOJA", supplier: "", order: "", nucleus: nucleus || "", variety: "", bags: 0, delivered: null, seedsPerBag: packaging[culture || "SOJA"], bagPrice: null, freight: "CIF", dueDate: "", delivery: "", pickup: "", seller: "" }] })}
+          onAdd={() => onChange({ seedClosings: [...closings, { id: newId("fechamento"), culture: culture || "SOJA", supplier: "", order: "", nucleus: nucleus || "", variety: "", bags: 0, delivered: null, seedsPerBag: packaging[culture || "SOJA"], bagPrice: null, freight: "CIF", dueDate: "", delivery: "", pickup: "", seller: "", sellerPhone: "", farm: "", seedsPerMeter: null }] })}
           onRemove={(id) => onChange({ seedClosings: closings.filter((row) => row.id !== id) })}
           setClosing={setClosing}
           summary={summary.filter((row) => cultureOk(row.culture) && matches(row.variety) && (!nucleus || row.nuclei.some((item) => item.nucleus === nucleus)))}
@@ -209,9 +259,10 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
         />
       ) : null}
 
-      {view === "premissas" ? <PremisesView editing={editing} onChange={onChange} packaging={packaging} spacing={spacing} /> : null}
+      {view === "premissas" ? <PremisesView editing={editing} onChange={onChange} ownSeed={ownSeed} packaging={packaging} spacing={spacing} /> : null}
 
       <datalist id="sementes-variedades">{base.varieties.map((variety) => <option key={variety.name} value={variety.name} />)}</datalist>
+      <datalist id="sementes-fazendas">{farms.map((item) => <option key={item} value={item} />)}</datalist>
       <datalist id="sementes-nucleos">{nuclei.map((item) => <option key={item} value={item} />)}</datalist>
     </section>
   );
@@ -227,6 +278,7 @@ const premiseRows: { culture: string; label: string; pack: string; usage: string
   { culture: "MILHO", label: "Milho", pack: "saco", usage: "Usa a população por hectare (POP.); o espaçamento fica só como referência." },
 ];
 const seedCount = (value: number) => (value >= 1_000_000 ? `${decimal.format(value / 1_000_000)} milhões` : `${decimal.format(value / 1_000)} mil`);
+const parsePackage = (text: string) => { const seeds = seedsPerBagOf(text.trim().replace(/\./g, ""), 0); return seeds >= 1_000 && seeds <= 100_000_000 ? seeds : null; };
 const seedCode = (value: number) => (value >= 1_000_000 ? `${String(value / 1_000_000).replace(".", ",")}MM` : `${String(value / 1_000).replace(".", ",")}K`);
 
 // Campo que só grava ao sair dele, para não brigar com o que está sendo digitado.
@@ -247,17 +299,16 @@ function PremiseInput({ label, onCommit, parse, text, value }: { label: string; 
   );
 }
 
-function PremisesView({ editing, onChange, packaging, spacing }: { editing: boolean; onChange: (changes: Partial<SeedData>) => void; packaging: SeedData["seedPackaging"]; spacing: SeedData["seedSpacing"] }) {
+function PremisesView({ editing, onChange, ownSeed, packaging, spacing }: { editing: boolean; onChange: (changes: Partial<SeedData>) => void; ownSeed: SeedData["seedOwnSeed"]; packaging: SeedData["seedPackaging"]; spacing: SeedData["seedSpacing"] }) {
   const parseMeters = (text: string) => { const meters = numberOrNull(text); return meters !== null && meters >= 0.1 && meters <= 3 ? meters : null; };
-  const parseSeeds = (text: string) => { const seeds = seedsPerBagOf(text.trim().replace(/\./g, ""), 0); return seeds >= 1_000 && seeds <= 100_000_000 ? seeds : null; };
   return (
     <div className="mt-3 space-y-3">
       <p className="text-xs text-slate-500">
-        Premissas usadas nos cálculos de sementes. Espaçamento em metros (0,10 a 3). Embalagem em sementes por bag/saco: aceita 5MM, 200K, 60K ou o número inteiro. Fechamentos e cotações com embalagem diferente são convertidos para esta. {editing ? "Altere e clique em Salvar para gravar junto com a base." : "Para alterar, entre em Editar."}
+        Premissas usadas nos cálculos de sementes. Espaçamento em metros (0,10 a 3). Embalagem em sementes por bag/saco: aceita 5MM, 200K, 60K ou o número inteiro. Fechamentos e cotações com embalagem diferente são convertidos para esta. Desconta Sem. BE: a área marcada como SEM. BE no talhão sai do que precisa ser comprado. {editing ? "Altere e clique em Salvar para gravar junto com a base." : "Para alterar, entre em Editar."}
       </p>
       <div className="overflow-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[760px] text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Cultura", "Espaçamento (m)", "Embalagem padrão", "Como é usado"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Cultura", "Espaçamento (m)", "Embalagem padrão", "Desconta Sem. BE", "Como é usado"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {premiseRows.map((row) => (
               <tr key={row.culture}>
@@ -272,11 +323,21 @@ function PremisesView({ editing, onChange, packaging, spacing }: { editing: bool
                 <td className="px-3 py-1.5">
                   {editing ? (
                     <span className="flex items-center gap-2">
-                      <PremiseInput label={`Embalagem ${row.label}`} onCommit={(seeds) => onChange({ seedPackaging: { ...packaging, [row.culture]: seeds } })} parse={parseSeeds} text={seedCode} value={packaging[row.culture]} />
+                      <PremiseInput label={`Embalagem ${row.label}`} onCommit={(seeds) => onChange({ seedPackaging: { ...packaging, [row.culture]: seeds } })} parse={parsePackage} text={seedCode} value={packaging[row.culture]} />
                       <span className="text-xs text-slate-500">{seedCount(packaging[row.culture])} por {row.pack}</span>
                     </span>
                   ) : (
                     <span className="tabular-nums">{seedCode(packaging[row.culture])} <span className="text-xs text-slate-500">({seedCount(packaging[row.culture])} por {row.pack})</span></span>
+                  )}
+                </td>
+                <td className="px-3 py-1.5">
+                  {editing ? (
+                    <label className="flex items-center gap-1.5 text-xs">
+                      <input aria-label={`Sem. BE ${row.label}`} checked={Boolean(ownSeed[row.culture])} onChange={(event) => onChange({ seedOwnSeed: { ...ownSeed, [row.culture]: event.target.checked } })} type="checkbox" />
+                      {ownSeed[row.culture] ? "Sim" : "Não"}
+                    </label>
+                  ) : (
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${ownSeed[row.culture] ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>{ownSeed[row.culture] ? "Sim" : "Não"}</span>
                   )}
                 </td>
                 <td className={`${td} text-xs text-slate-600`}>{row.usage}</td>
@@ -426,18 +487,18 @@ function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd
 
 // ------------------------------------------------------------- distribuição
 
-function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; rows: ReturnType<typeof seedDistribution>; toggle: (key: string) => void }) {
+function DistributionView({ expanded, fmtVolume, rows, toggle, unit }: { expanded: Set<string>; fmtVolume: (value: number) => string; rows: ReturnType<typeof seedDistribution>; toggle: (key: string) => void; unit: string }) {
   const groups = new Map<string, typeof rows>();
   for (const row of rows) groups.set(`${row.culture}|${row.variety}`, [...(groups.get(`${row.culture}|${row.variety}`) || []), row]);
   const total = rows.reduce((sum, row) => ({ area: sum.area + row.area, bags: sum.bags + row.bags, buy: sum.buy + row.bagsToBuy }), { area: 0, bags: 0, buy: 0 });
   const missingRate = rows.filter((row) => !row.seedsPerMeter);
   return (
     <div className="mt-3 space-y-2">
-      <p className="text-xs text-slate-500">Bags/sacos = área × sementes/ha ÷ sementes por embalagem (definidas na aba Premissas). Soja usa o sem/m do talhão; algodão usa o catálogo e desconta a área de Sem. BE do que precisa ser comprado; milho usa a população do talhão (POP.) ou do catálogo.</p>
+      <p className="text-xs text-slate-500">Bags/sacos = área × sementes/ha ÷ sementes por embalagem (definidas na aba Premissas). Soja usa o sem/m do talhão; algodão usa o catálogo; nas culturas marcadas nas Premissas, a área de Sem. BE sai do que precisa ser comprado; milho usa a população do talhão (POP.) ou do catálogo.</p>
       {missingRate.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Sem sem/m ou população (não entram nos bags): {missingRate.map((row) => `${row.variety} · ${row.nucleus}`).join("; ")}.</p> : null}
       <div className="overflow-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[820px] text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Área (ha)", "Sem. BE (ha)", "Sem/m ou pop.", "Bags/sacos", "A comprar"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Área (ha)", "Sem. BE (ha)", "Sem/m ou pop.", `Demanda (${unit})`, `A comprar (${unit})`].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {[...groups.entries()].map(([key, list]) => {
               const sum = list.reduce((acc, row) => ({ area: acc.area + row.area, own: acc.own + row.ownSeedArea, bags: acc.bags + row.bags, buy: acc.buy + row.bagsToBuy }), { area: 0, own: 0, bags: 0, buy: 0 });
@@ -450,8 +511,8 @@ function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; r
                     <td className={num}>{whole.format(sum.area)}</td>
                     <td className={num}>{sum.own ? whole.format(sum.own) : "—"}</td>
                     <td className={num}>{list.length === 1 && list[0].seedsPerMeter ? decimal.format(list[0].seedsPerMeter) : "—"}</td>
-                    <td className={num}>{decimal.format(sum.bags)}</td>
-                    <td className={num}>{decimal.format(sum.buy)}</td>
+                    <td className={num}>{fmtVolume(sum.bags)}</td>
+                    <td className={num}>{fmtVolume(sum.buy)}</td>
                   </tr>
                   {open
                     ? list.map((row) => (
@@ -461,8 +522,8 @@ function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; r
                           <td className={num}>{whole.format(row.area)}</td>
                           <td className={num}>{row.ownSeedArea ? whole.format(row.ownSeedArea) : "—"}</td>
                           <td className={num}>{row.seedsPerMeter ? decimal.format(row.seedsPerMeter) : <span className="text-amber-700">sem sem/m</span>}</td>
-                          <td className={num}>{decimal.format(row.bags)}</td>
-                          <td className={num}>{decimal.format(row.bagsToBuy)}</td>
+                          <td className={num}>{fmtVolume(row.bags)}</td>
+                          <td className={num}>{fmtVolume(row.bagsToBuy)}</td>
                         </tr>
                       ))
                     : null}
@@ -470,7 +531,7 @@ function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; r
               );
             })}
             {rows.length ? (
-              <tr className="border-t-2 border-slate-300 font-bold"><td className={td} colSpan={2}>Total</td><td className={num}>{whole.format(total.area)}</td><td /><td /><td className={num}>{decimal.format(total.bags)}</td><td className={num}>{decimal.format(total.buy)}</td></tr>
+              <tr className="border-t-2 border-slate-300 font-bold"><td className={td} colSpan={2}>Total</td><td className={num}>{whole.format(total.area)}</td><td /><td /><td className={num}>{fmtVolume(total.bags)}</td><td className={num}>{fmtVolume(total.buy)}</td></tr>
             ) : (
               <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={7}>Nenhum talhão com variedade nos filtros.</td></tr>
             )}
@@ -483,7 +544,12 @@ function DistributionView({ expanded, rows, toggle }: { expanded: Set<string>; r
 
 // ------------------------------------------------------------- fechamentos
 
-function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, setClosing, summary, toggle }: {
+function ClosingsView({ catalogRate, closings, editing, expanded, fmtVolume, metrics, nucleus, onAdd, onRemove, setClosing, summary, toggle, unit, volume }: {
+  fmtVolume: (value: number) => string;
+  unit: string;
+  volume: (bags: number, culture: string) => number;
+  catalogRate: (variety: string) => number | null;
+  metrics: (row: SeedClosing) => ReturnType<typeof closingMetrics>;
   closings: SeedClosing[];
   editing: boolean;
   expanded: Set<string>;
@@ -494,17 +560,19 @@ function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, s
   summary: ReturnType<typeof closingSummary>;
   toggle: (key: string) => void;
 }) {
+  // Volumes convertidos para a embalagem escolhida; arredondando, cada núcleo sobe para o inteiro e a variedade soma os núcleos.
   const scoped = summary.map((row) => {
-    if (!nucleus) return row;
-    const item = row.nuclei.find((entry) => entry.nucleus === nucleus);
-    return { ...row, plannedBags: item?.plannedBags ?? 0, closedBags: item?.closedBags ?? 0, missingBags: item?.missingBags ?? 0 };
+    const nuclei = row.nuclei.map((item) => ({ ...item, plannedBags: volume(item.plannedBags, row.culture), closedBags: volume(item.closedBags, row.culture), missingBags: volume(item.missingBags, row.culture) }));
+    const visible = nucleus ? nuclei.filter((item) => item.nucleus === nucleus) : nuclei;
+    const total = (field: "plannedBags" | "closedBags" | "missingBags") => Math.round(visible.reduce((sum, item) => sum + item[field], 0) * 100) / 100;
+    return { ...row, nuclei, plannedBags: total("plannedBags"), closedBags: total("closedBags"), missingBags: total("missingBags") };
   });
   const totals = scoped.reduce((sum, row) => ({ planned: sum.planned + row.plannedBags, closed: sum.closed + row.closedBags, missing: sum.missing + row.missingBags }), { planned: 0, closed: 0, missing: 0 });
   const counts = scoped.reduce<Record<string, number>>((acc, row) => ({ ...acc, [row.status]: (acc[row.status] || 0) + 1 }), {});
   const cards: [string, string, string][] = [
-    ["Bags a comprar", decimal.format(totals.planned), "slate"],
-    ["Bags fechados", decimal.format(totals.closed), "emerald"],
-    ["Falta fechar", decimal.format(totals.missing), totals.missing ? "rose" : "emerald"],
+    [`A comprar (${unit})`, fmtVolume(Math.round(totals.planned * 100) / 100), "slate"],
+    [`Fechado (${unit})`, fmtVolume(Math.round(totals.closed * 100) / 100), "emerald"],
+    [`Falta fechar (${unit})`, fmtVolume(Math.round(totals.missing * 100) / 100), totals.missing ? "rose" : "emerald"],
     ["Variedades", `${counts.Fechada || 0} fechadas · ${counts.Parcial || 0} parciais · ${counts["Não fechada"] || 0} sem fechamento`, "slate"],
   ];
   return (
@@ -520,7 +588,7 @@ function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, s
       <p className="text-xs text-slate-500">Planejado = bags a comprar da distribuição. Fechado = soma dos fechamentos abaixo, por variedade e núcleo. “Sem planejamento” indica fechamento de variedade que não está nos talhões.</p>
       <div className="overflow-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[820px] text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", "Planejado (bags)", "Fechado (bags)", "Falta fechar", "Situação", "Valor fechado"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade / núcleo", "Cultura", `Planejado (${unit})`, `Fechado (${unit})`, "Falta fechar", "Situação", "Valor fechado"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {scoped.map((row) => {
               const key = `fech|${row.culture}|${row.variety}`;
@@ -530,9 +598,9 @@ function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, s
                   <tr className="font-semibold">
                     <td className={td}><button aria-expanded={open} className="text-left" onClick={() => toggle(key)} type="button">{open ? "▾" : "▸"} {row.variety}</button></td>
                     <td className={td}>{row.culture}</td>
-                    <td className={num}>{decimal.format(row.plannedBags)}</td>
-                    <td className={num}>{decimal.format(row.closedBags)}</td>
-                    <td className={`${num} ${row.missingBags ? "text-rose-700" : "text-emerald-700"}`}>{decimal.format(row.missingBags)}</td>
+                    <td className={num}>{fmtVolume(row.plannedBags)}</td>
+                    <td className={num}>{fmtVolume(row.closedBags)}</td>
+                    <td className={`${num} ${row.missingBags ? "text-rose-700" : "text-emerald-700"}`}>{fmtVolume(row.missingBags)}</td>
                     <td className={td}><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${statusTone[row.status]}`}>{row.status}</span></td>
                     <td className={num}>{row.closedValue ? money.format(row.closedValue) : "—"}</td>
                   </tr>
@@ -543,10 +611,10 @@ function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, s
                           <tr className="text-slate-700" key={`${key}|${item.nucleus}`}>
                             <td className={`${td} pl-8`}>{item.nucleus}</td>
                             <td className={td} />
-                            <td className={num}>{decimal.format(item.plannedBags)}</td>
-                            <td className={num}>{decimal.format(item.closedBags)}</td>
-                            <td className={`${num} ${item.missingBags ? "text-rose-700" : ""}`}>{decimal.format(item.missingBags)}</td>
-                            <td className={`${td} text-xs`}>{item.closedBags > item.plannedBags + 0.5 ? `fechado além: ${decimal.format(item.closedBags - item.plannedBags)} bags` : ""}</td>
+                            <td className={num}>{fmtVolume(item.plannedBags)}</td>
+                            <td className={num}>{fmtVolume(item.closedBags)}</td>
+                            <td className={`${num} ${item.missingBags ? "text-rose-700" : ""}`}>{fmtVolume(item.missingBags)}</td>
+                            <td className={`${td} text-xs`}>{item.closedBags > item.plannedBags + 0.5 ? `fechado além: ${fmtVolume(Math.round((item.closedBags - item.plannedBags) * 100) / 100)} ${unit}` : ""}</td>
                             <td />
                           </tr>
                         ))
@@ -560,48 +628,80 @@ function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, s
       </div>
 
       <h3 className="pt-2 text-sm font-semibold">Fechamentos ({closings.length})</h3>
-      <div className="max-h-[520px] overflow-auto rounded-xl border border-slate-200">
-        <table className="w-full min-w-[1250px] text-sm">
-          <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Fornecedor", "Pedido", "Núcleo", "Variedade", "Bags", "Entregue", "Valor bag", "Valor total", "Vencimento", "Entrega", "Frete", "Local", "Vendedor", ""].map((head, index) => <th className={th} key={`${head}-${index}`}>{head}</th>)}</tr></thead>
+      <p className="text-xs text-slate-500">Sem/m vazio usa o catálogo. Sem/ha, área de plantio, ha/embalagem e custo/ha saem do sem/m, do espaçamento e da embalagem. Entregue mostra o andamento da logística.</p>
+      <div className="max-h-[560px] overflow-auto rounded-xl border border-slate-200">
+        <table className="w-full min-w-[1900px] text-sm">
+          <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Fornecedor", "Pedido", "Fazenda", "Núcleo", "Variedade", "Qtd. emb.", "Entregue", "Tipo emb.", "Valor emb.", "Valor total", "Vencimento", "Data entrega", "Frete", "Local carregamento", "Vendedor", "Sem/m", "Sem/ha", "Área plantio", "Ha/emb.", "Custo/ha", ""].map((head, index) => <th className={th} key={`${head}-${index}`}>{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {closings.map((row) =>
-              editing ? (
+            {closings.map((row) => {
+              const metric = metrics(row);
+              const delivered = (
+                <span className="block min-w-20">
+                  {metric.deliveredShare === null ? null : (
+                    <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-slate-200"><span className={`block h-full ${metric.deliveredShare >= 1 ? "bg-emerald-600" : "bg-sky-500"}`} style={{ width: `${Math.round(metric.deliveredShare * 100)}%` }} /></span>
+                  )}
+                  {metric.deliveredShare === null ? null : <span className="text-[10px] text-slate-500">{Math.round(metric.deliveredShare * 100)}%{metric.deliveredShare >= 1 ? " · entregue" : ""}</span>}
+                </span>
+              );
+              const computed = (
+                <>
+                  <td className={num}>{metric.seedsPerHa === null ? "—" : integer.format(metric.seedsPerHa)}</td>
+                  <td className={num}>{metric.area === null ? "—" : `${decimal.format(metric.area)} ha`}</td>
+                  <td className={num}>{metric.haPerBag === null ? "—" : decimal.format(metric.haPerBag)}</td>
+                  <td className={num}>{fmtMoney(metric.costPerHa)}</td>
+                </>
+              );
+              return editing ? (
                 <tr key={row.id}>
                   <td className="px-1 py-0.5"><input aria-label="Fornecedor" className={input} onChange={(event) => setClosing(row.id, { supplier: event.target.value })} value={row.supplier} /></td>
                   <td className="px-1 py-0.5"><input aria-label="Pedido" className={input} onChange={(event) => setClosing(row.id, { order: event.target.value })} value={row.order} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Fazenda" className={input} list="sementes-fazendas" onChange={(event) => setClosing(row.id, { farm: event.target.value })} value={row.farm} /></td>
                   <td className="px-1 py-0.5"><input aria-label="Núcleo" className={input} list="sementes-nucleos" onChange={(event) => setClosing(row.id, { nucleus: event.target.value })} value={row.nucleus} /></td>
                   <td className="px-1 py-0.5"><input aria-label="Variedade" className={input} list="sementes-variedades" onChange={(event) => setClosing(row.id, { variety: event.target.value })} value={row.variety} /></td>
-                  <td className="px-1 py-0.5"><input aria-label="Bags" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { bags: numberOrNull(event.target.value) ?? 0 })} value={numText(row.bags)} /></td>
-                  <td className="px-1 py-0.5"><input aria-label="Entregue" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { delivered: numberOrNull(event.target.value) })} value={numText(row.delivered)} /></td>
-                  <td className="px-1 py-0.5"><input aria-label="Valor do bag" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { bagPrice: numberOrNull(event.target.value) })} value={numText(row.bagPrice)} /></td>
-                  <td className={num}>{row.bagPrice ? money.format(row.bags * row.bagPrice) : "—"}</td>
+                  <td className="px-1 py-0.5"><input aria-label="Quantidade de embalagens" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { bags: numberOrNull(event.target.value) ?? 0 })} value={numText(row.bags)} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Entregue" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { delivered: numberOrNull(event.target.value) })} value={numText(row.delivered)} />{delivered}</td>
+                  <td className="px-1 py-0.5"><PremiseInput label={`Tipo de embalagem ${row.order || row.variety}`} onCommit={(seeds) => setClosing(row.id, { seedsPerBag: seeds })} parse={parsePackage} text={seedCode} value={row.seedsPerBag} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Valor da embalagem" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { bagPrice: numberOrNull(event.target.value) })} value={numText(row.bagPrice)} /></td>
+                  <td className={num}>{fmtMoney(metric.totalValue)}</td>
                   <td className="px-1 py-0.5"><input aria-label="Vencimento" className={input} onChange={(event) => setClosing(row.id, { dueDate: event.target.value })} type="date" value={row.dueDate} /></td>
-                  <td className="px-1 py-0.5"><input aria-label="Entrega" className={input} onChange={(event) => setClosing(row.id, { delivery: event.target.value })} value={row.delivery} /></td>
+                  <td className="px-1 py-0.5"><input aria-label="Data de entrega" className={input} onChange={(event) => setClosing(row.id, { delivery: event.target.value })} value={row.delivery} /></td>
                   <td className="px-1 py-0.5"><select aria-label="Frete" className={input} onChange={(event) => setClosing(row.id, { freight: event.target.value })} value={row.freight}><option value="">—</option><option>CIF</option><option>FOB</option></select></td>
                   <td className="px-1 py-0.5"><input aria-label="Local de carregamento" className={input} onChange={(event) => setClosing(row.id, { pickup: event.target.value })} value={row.pickup} /></td>
-                  <td className="px-1 py-0.5"><input aria-label="Vendedor" className={input} onChange={(event) => setClosing(row.id, { seller: event.target.value })} value={row.seller} /></td>
+                  <td className="px-1 py-0.5">
+                    <input aria-label="Vendedor" className={input} onChange={(event) => setClosing(row.id, { seller: event.target.value })} placeholder="Nome" value={row.seller} />
+                    <input aria-label="Contato do vendedor" className={`${input} mt-0.5`} inputMode="tel" onChange={(event) => setClosing(row.id, { sellerPhone: event.target.value })} placeholder="Telefone (opcional)" value={row.sellerPhone} />
+                  </td>
+                  <td className="px-1 py-0.5"><input aria-label="Sementes por metro" className={`${input} text-right`} inputMode="decimal" onChange={(event) => setClosing(row.id, { seedsPerMeter: numberOrNull(event.target.value) })} placeholder={catalogRate(row.variety) ? `${numText(catalogRate(row.variety))} (catálogo)` : ""} value={numText(row.seedsPerMeter)} /></td>
+                  {computed}
                   <td className="px-1"><button aria-label={`Remover fechamento ${row.order || row.variety}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => onRemove(row.id)} type="button">×</button></td>
                 </tr>
               ) : (
                 <tr key={row.id}>
                   <td className={td}>{row.supplier || "—"}</td>
                   <td className={td}>{row.order || "—"}</td>
+                  <td className={td}>{row.farm || "—"}</td>
                   <td className={td}>{row.nucleus || "—"}</td>
                   <td className={`${td} font-medium`}>{row.variety}</td>
                   <td className={num}>{decimal.format(row.bags)}</td>
-                  <td className={num}>{row.delivered === null ? "—" : decimal.format(row.delivered)}</td>
+                  <td className={num}>{row.delivered === null ? "—" : decimal.format(row.delivered)}{delivered}</td>
+                  <td className={td}>{seedCode(row.seedsPerBag)}</td>
                   <td className={num}>{fmtMoney(row.bagPrice)}</td>
-                  <td className={num}>{row.bagPrice ? money.format(row.bags * row.bagPrice) : "—"}</td>
+                  <td className={num}>{fmtMoney(metric.totalValue)}</td>
                   <td className={td}>{fmtDate(row.dueDate)}</td>
                   <td className={td}>{row.delivery || "—"}</td>
                   <td className={td}>{row.freight || "—"}</td>
                   <td className={`${td} text-xs text-slate-600`}>{row.pickup || "—"}</td>
-                  <td className={`${td} text-xs text-slate-600`}>{row.seller || "—"}</td>
+                  <td className={`${td} text-xs text-slate-600`}>
+                    {row.seller || "—"}
+                    {row.sellerPhone ? <a className="block text-emerald-800 underline" href={`tel:${row.sellerPhone.replace(/[^\d+]/g, "")}`}>{row.sellerPhone}</a> : null}
+                  </td>
+                  <td className={num}>{metric.rate === null ? "—" : decimal.format(metric.rate)}{row.seedsPerMeter === null && metric.rate !== null ? <span className="block text-[10px] text-slate-400">catálogo</span> : null}</td>
+                  {computed}
                   <td />
                 </tr>
-              ),
-            )}
-            {!closings.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={14}>Nenhum fechamento nos filtros.</td></tr> : null}
+              );
+            })}
+            {!closings.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={21}>Nenhum fechamento nos filtros.</td></tr> : null}
           </tbody>
         </table>
       </div>
