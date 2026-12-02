@@ -1247,6 +1247,9 @@ const sourceConfig: Array<{
     header: 1,
   },
 ];
+// Fontes webAgil só alimentam a Logística: o aviso de atualização delas aparece
+// apenas nessa aba (administrador) e não entra no selo das telas de análise.
+const logisticsSourceKeys: ImportKey[] = ["estoqueWeb", "solicitacoesWeb"];
 const alertPageSize = 30;
 const statusToneClasses = {
   amber: "border-amber-200 bg-amber-50 text-amber-900",
@@ -5381,6 +5384,7 @@ export default function Home() {
         // Planejamento e Dimensões são referências de premissa. A defasagem
         // operacional passa a refletir somente fontes que mudam no dia a dia.
         .filter(([key]) => key !== "planejamento" && key !== "dimensoes")
+        .filter(([key]) => !logisticsSourceKeys.includes(key as ImportKey))
         .filter((entry): entry is [ImportKey, ImportSummary] =>
           Boolean(entry[1]?.fileModifiedAt),
         )
@@ -5391,6 +5395,18 @@ export default function Home() {
         )[0],
     [imports],
   );
+  // Fontes webAgil desatualizadas (mais de 2 dias) ou nunca importadas.
+  const logisticsStaleSources = logisticsSourceKeys
+    .map((key) => ({
+      key,
+      title: sourceConfig.find((source) => source.key === key)?.title || key,
+      modifiedAt: imports[key]?.fileModifiedAt,
+    }))
+    .filter(
+      (source) =>
+        !source.modifiedAt ||
+        freshnessStatus(source.modifiedAt, clock).tone === "rose",
+    );
   const dataFreshness = freshnessStatus(
     oldestSource?.[1].fileModifiedAt,
     clock,
@@ -6055,6 +6071,83 @@ export default function Home() {
       ),
     }));
   }, [commercialToInvoiceByMonitoringKey, cycleFilter, executionRows]);
+
+  // Produtos com saldo (fazenda, armazém ou trânsito) e nenhuma quantidade
+  // planejada no escopo dos filtros, em nenhum núcleo. Linhas só de estoque
+  // não têm ciclo e por isso não aparecem na tabela principal filtrada por ciclo.
+  const stockWithoutPlanning = useMemo(() => {
+    const plannedByProduct = new Map<string, number>();
+    monitoringLedger.forEach((row) =>
+      plannedByProduct.set(
+        row.canonicalKey,
+        (plannedByProduct.get(row.canonicalKey) || 0) + row.planned,
+      ),
+    );
+    const cyclesByProduct = new Map<string, Set<string>>();
+    plans.forEach((row) => {
+      const product = productFor(row, "planning", dimensions);
+      const cycle = cycleFor(row, dimensions);
+      if (cycle === "Sem ciclo") return;
+      const cycles = cyclesByProduct.get(product.canonicalKey) || new Set<string>();
+      cycles.add(cycle);
+      cyclesByProduct.set(product.canonicalKey, cycles);
+    });
+    const search = normalizeMaterial(query);
+    const rows = monitoringLedger
+      .filter(
+        (row) =>
+          !plannedByProduct.get(row.canonicalKey) &&
+          row.farmBalance + row.warehouseBalance + row.transit > 0,
+      )
+      .filter((row) => {
+        const line = normalizeMaterial(
+          [
+            row.active,
+            row.standardMaterial,
+            row.stockMaterials.join(" "),
+            row.nucleus,
+            ...row.locations.map((location) => location.location),
+          ].join(" "),
+        );
+        return (
+          (groupFilter === "Todos" || row.merchandiseGroup === groupFilter) &&
+          (subgroupFilter === "Todos" || row.subgroup === subgroupFilter) &&
+          (nucleusFilter === "Todos" || row.nucleus === nucleusFilter) &&
+          (!search || line.includes(search))
+        );
+      })
+      .map((row) => ({
+        ...row,
+        otherCycles: [...(cyclesByProduct.get(row.canonicalKey) || [])].sort(),
+      }))
+      .sort(
+        (left, right) =>
+          left.active.localeCompare(right.active) ||
+          left.standardMaterial.localeCompare(right.standardMaterial) ||
+          left.nucleus.localeCompare(right.nucleus),
+      );
+    const groups = new Map<string, typeof rows>();
+    rows.forEach((row) => {
+      const active = row.active || "Princípio ativo não informado";
+      groups.set(active, [...(groups.get(active) || []), row]);
+    });
+    return [...groups.entries()].map(([active, items]) => ({
+      active,
+      rows: items,
+      total: items.reduce(
+        (sum, row) => sum + row.farmBalance + row.warehouseBalance + row.transit,
+        0,
+      ),
+    }));
+  }, [
+    dimensions,
+    groupFilter,
+    monitoringLedger,
+    nucleusFilter,
+    plans,
+    query,
+    subgroupFilter,
+  ]);
 
   const executedAreaByTask = useMemo(() => {
     const values = new Map<string, number>();
@@ -11261,6 +11354,101 @@ export default function Home() {
             </tbody>
           </table>
         </div>
+        <div className="pt-4">
+          <h2 className="font-semibold">Estoque sem planejamento</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Produtos com saldo em fazenda, armazém ou trânsito e nenhuma
+            quantidade planejada
+            {cycleFilter === "Todos" ? "" : ` em ${cycleFilter}`}
+            {cultureFilter === "Todos" ? "" : ` (${cultureFilter})`}, em nenhum
+            núcleo. A coluna “Planejado em” indica se o produto tem
+            planejamento em outro ciclo.
+          </p>
+        </div>
+        <div className="table-scroll rounded-2xl border border-slate-200 bg-white">
+          <table className="w-full min-w-[1100px] text-left text-sm">
+            <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+              <tr>
+                {[
+                  "Material padrão",
+                  "Material em estoque",
+                  "Núcleo",
+                  "Locais",
+                  "Estoque fazenda",
+                  "Estoque armazém",
+                  "Trânsito",
+                  "Aplicado",
+                  "Planejado em",
+                ].map((head) => (
+                  <th className="px-3 py-3 font-semibold" key={head}>
+                    {head}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {stockWithoutPlanning.map((group) => (
+                <Fragment key={group.active}>
+                  <tr className="bg-amber-50/70 text-amber-950">
+                    <td className="px-3 py-2.5 font-semibold" colSpan={9}>
+                      Princípio ativo: {group.active} · saldo total{" "}
+                      {formatNumber(group.total)}
+                    </td>
+                  </tr>
+                  {group.rows.map((row) => (
+                    <tr key={row.id}>
+                      <td className="px-3 py-3 font-medium">
+                        {row.standardMaterial}
+                      </td>
+                      <td className="px-3 py-3">
+                        {row.stockMaterials.join(", ") || "—"}
+                      </td>
+                      <td className="px-3 py-3">{row.nucleus}</td>
+                      <td className="px-3 py-3 text-xs text-slate-600">
+                        {[
+                          ...new Set(
+                            row.locations.map((location) => location.location),
+                          ),
+                        ].join(", ") || "—"}
+                      </td>
+                      <td className="px-3 py-3">
+                        {formatNumber(row.farmBalance)}
+                      </td>
+                      <td className="px-3 py-3">
+                        {formatNumber(row.warehouseBalance)}
+                      </td>
+                      <td className="px-3 py-3">
+                        {formatNumber(row.transit)}
+                      </td>
+                      <td className="px-3 py-3">
+                        {formatNumber(row.applied)}
+                      </td>
+                      <td className="px-3 py-3">
+                        {row.otherCycles.length ? (
+                          row.otherCycles.join(", ")
+                        ) : (
+                          <span className="font-semibold text-rose-700">
+                            Nenhum ciclo
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </Fragment>
+              ))}
+              {!stockWithoutPlanning.length ? (
+                <tr>
+                  <td
+                    className="px-4 py-10 text-center text-slate-500"
+                    colSpan={9}
+                  >
+                    Todo produto em estoque tem planejamento nos filtros atuais.
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
       </section>
     ) : (
       <Empty
@@ -11505,7 +11693,8 @@ export default function Home() {
                     {oldestSource
                       ? `${sourceConfig.find((source) => source.key === oldestSource[0])?.title} — ${formatDateTime(oldestSource[1].fileModifiedAt)}`
                       : "importe as fontes operacionais para iniciar a avaliação"}
-                    . Planejamento e dimensões não entram no critério de atraso.
+                    . Planejamento, dimensões e as fontes webAgil (avisadas
+                    na aba Logística) não entram no critério de atraso.
                   </p>
                 </div>
                 <span
@@ -13657,6 +13846,38 @@ export default function Home() {
               </span>
             </div>
           </section>
+
+          {logisticsStaleSources.length ? (
+            <section
+              className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900"
+              role="alert"
+            >
+              <div>
+                <strong>Necessita atualizar</strong>
+                <ul className="mt-1 space-y-0.5 text-xs text-rose-800">
+                  {logisticsStaleSources.map((source) => (
+                    <li key={source.key}>
+                      {source.title}:{" "}
+                      {source.modifiedAt
+                        ? `${elapsedLabel(source.modifiedAt, clock)} sem atualização (${formatDateTime(source.modifiedAt)})`
+                        : "ainda não importado"}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-xs text-rose-800">
+                  Importe os arquivos webAgil antes de montar a rota e vincular
+                  as solicitações.
+                </p>
+              </div>
+              <button
+                className="rounded-lg border border-rose-700 bg-white px-3 py-2 text-xs font-bold text-rose-800"
+                onClick={() => setActive("Importações")}
+                type="button"
+              >
+                Ir para Importações
+              </button>
+            </section>
+          ) : null}
 
           <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
             <button
