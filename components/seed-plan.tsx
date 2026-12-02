@@ -12,6 +12,7 @@ import {
   defaultSeedsPerBag,
   defaultThousandSeedWeight,
   leftoverEstimate,
+  normalizeSpacing,
   parseSeedWorkbook,
   plannedVarietyKeys,
   quoteCoverage,
@@ -69,15 +70,17 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState("");
 
+  // Base salva antes do espaçamento existir vem sem ele: usa o padrão.
+  const spacing = useMemo(() => normalizeSpacing(base.seedSpacing), [base.seedSpacing]);
   const quotes = useMemo(() => base.seedQuotes ?? [], [base.seedQuotes]);
   const closings = useMemo(() => base.seedClosings ?? [], [base.seedClosings]);
   const leftovers = useMemo(() => base.seedLeftovers ?? [], [base.seedLeftovers]);
-  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties, base.seedSpacing), [base.plots, base.seedSpacing, base.varieties]);
+  const distribution = useMemo(() => seedDistribution(base.plots, base.varieties, spacing), [base.plots, spacing, base.varieties]);
   const summary = useMemo(() => closingSummary(distribution, closings, base.varieties), [closings, distribution, base.varieties]);
   const monthlyRate = (numberOrNull(rate) ?? 0) / 100;
   const dollarRate = numberOrNull(dollar);
   const hasDollarQuotes = quotes.some((quote) => quote.currency === "USD");
-  const analysis = useMemo(() => analyzeQuotes(quotes, base.varieties, monthlyRate, new Date(), dollarRate, base.seedSpacing), [base.seedSpacing, base.varieties, dollarRate, monthlyRate, quotes]);
+  const analysis = useMemo(() => analyzeQuotes(quotes, base.varieties, monthlyRate, new Date(), dollarRate, spacing), [spacing, base.varieties, dollarRate, monthlyRate, quotes]);
 
   const term = plainName(search);
   const matches = (...values: string[]) => !term || values.some((value) => plainName(value).includes(term));
@@ -160,14 +163,14 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
                 {item === "SOJA" ? "Soja" : "Algodão"}
                 <input
                   className="w-16 rounded-md border border-slate-300 px-2 py-1 text-right text-sm disabled:bg-slate-50"
-                  defaultValue={numText(base.seedSpacing[item])}
+                  defaultValue={numText(spacing[item])}
                   disabled={!editing}
                   inputMode="decimal"
-                  key={`${item}-${base.seedSpacing[item]}-${editing}`}
+                  key={`${item}-${spacing[item]}-${editing}`}
                   onBlur={(event) => {
                     const meters = numberOrNull(event.target.value);
-                    if (meters !== null && meters >= 0.1 && meters <= 3 && meters !== base.seedSpacing[item]) onChange({ seedSpacing: { ...base.seedSpacing, [item]: meters } });
-                    else event.target.value = numText(base.seedSpacing[item]);
+                    if (meters !== null && meters >= 0.1 && meters <= 3 && meters !== spacing[item]) onChange({ seedSpacing: { ...spacing, [item]: meters } });
+                    else event.target.value = numText(spacing[item]);
                   }}
                 />
               </label>
@@ -193,8 +196,8 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
           onRemove={(id) => onChange({ seedQuotes: quotes.filter((row) => row.id !== id) })}
           rate={monthlyRate}
           setQuote={setQuote}
-          spacing={base.seedSpacing}
-          coverage={(row) => quoteCoverage(row, distribution, summary, base.varieties, base.seedSpacing)}
+          spacing={spacing}
+          coverage={(row) => quoteCoverage(row, distribution, summary, base.varieties, spacing)}
         />
       ) : null}
 
@@ -220,7 +223,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
           editing={editing}
           onAdd={() => onChange({ seedLeftovers: [...leftovers, { id: newId("sobra"), nucleus: nucleus || "", variety: "", kg: null, seedsPerMeter: null, thousandSeedWeight: defaultThousandSeedWeight, status: "Informada", note: "" }] })}
           onRemove={(id) => onChange({ seedLeftovers: leftovers.filter((row) => row.id !== id) })}
-          rows={leftovers.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.nucleus) && (!culture || !row.variety || leftoverEstimate(row, base.varieties, base.seedSpacing).culture === culture))}
+          rows={leftovers.filter((row) => (!nucleus || row.nucleus === nucleus) && matches(row.variety, row.nucleus) && (!culture || !row.variety || leftoverEstimate(row, base.varieties, spacing).culture === culture))}
           setLeftover={setLeftover}
         />
       ) : null}
@@ -557,7 +560,7 @@ function ClosingsView({ closings, editing, expanded, nucleus, onAdd, onRemove, s
 // ------------------------------------------------------------- sobras
 
 function LeftoversView({ base, editing, onAdd, onRemove, rows, setLeftover }: { base: PlotBase; editing: boolean; onAdd: () => void; onRemove: (id: string) => void; rows: SeedLeftover[]; setLeftover: (id: string, changes: Partial<SeedLeftover>) => void }) {
-  const estimates = rows.map((row) => ({ row, estimate: leftoverEstimate(row, base.varieties, base.seedSpacing) }));
+  const estimates = rows.map((row) => ({ row, estimate: leftoverEstimate(row, base.varieties, normalizeSpacing(base.seedSpacing)) }));
   const totals = estimates.reduce((sum, { row, estimate }) => ({ kg: sum.kg + (row.kg || 0), ha: sum.ha + (estimate.hectares || 0), bags: sum.bags + estimate.bags }), { kg: 0, ha: 0, bags: 0 });
   const pending = rows.filter((row) => /CONFIRMAR/i.test(row.status)).length;
   const cards: [string, string][] = [
