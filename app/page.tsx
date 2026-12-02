@@ -576,6 +576,13 @@ type OperationalAlert = {
   detail: string;
   metric: string;
   warehouseBalances?: ReconciliationRow["locations"];
+  // Escopo do alerta, usado pelos filtros da aba Alertas (sem busca no texto).
+  scope: {
+    nucleus: string;
+    group: string;
+    subgroup: string;
+    materials: string[];
+  };
 };
 
 const workspaceDatabase = "agronexus-360";
@@ -7844,6 +7851,17 @@ export default function Home() {
           detail: `Uso previsto ${dueDate ? new Intl.DateTimeFormat("pt-BR").format(dueDate) : "nos próximos 30 dias"}; a fazenda não possui saldo. Demanda restante: ${formatNumber(row.demand)}.${warehouseDetail}`,
           metric: `${formatNumber(row.demand)} necessários`,
           warehouseBalances,
+          scope: {
+            nucleus: row.nucleus,
+            group: row.merchandiseGroup,
+            subgroup: row.subgroup,
+            materials: [
+              row.active,
+              row.standardMaterial,
+              ...row.stockMaterials,
+              ...row.plannedMaterials,
+            ],
+          },
         };
       });
   }, [
@@ -7877,6 +7895,12 @@ export default function Home() {
             title: `${row.standardMaterial} — ${row.nucleus}`,
             detail: `Dose executada ${formatDose(row.appliedDose)} frente a ${formatDose(row.plannedDose)} planejada. O acréscimo gera ${signedNumber(row.volumeImpact)} de impacto na área já executada.`,
             metric: `+${increase.toFixed(1)}%`,
+            scope: {
+              nucleus: row.nucleus,
+              group: row.merchandiseGroup,
+              subgroup: row.subgroup,
+              materials: [row.active, row.standardMaterial],
+            },
           };
         })
         .sort(
@@ -7897,6 +7921,7 @@ export default function Home() {
         material: string;
         type: string;
         value: number;
+        scope: OperationalAlert["scope"];
       }
     >();
     stockRows.forEach((row) => {
@@ -7925,7 +7950,15 @@ export default function Home() {
         material: product.canonicalName,
         type: location.type,
         value: 0,
+        scope: {
+          nucleus,
+          group: product.merchandiseGroup,
+          subgroup: product.subgroup,
+          materials: [product.active, product.canonicalName],
+        },
       };
+      if (!current.scope.materials.includes(product.rawName))
+        current.scope.materials.push(product.rawName);
       current.amount += standardQuantity(row, "stock", product, dimensions);
       current.days = Math.max(
         current.days,
@@ -7949,6 +7982,7 @@ export default function Home() {
         title: `${item.material} — ${item.type}`,
         detail: `${item.location}. Produto vencido há ${item.days} dia${item.days === 1 ? "" : "s"}; saldo convertido de ${formatNumber(item.amount)} e valor agregado de ${new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(item.value)}.`,
         metric: `${item.days} dia${item.days === 1 ? "" : "s"}`,
+        scope: item.scope,
       }))
       .sort(
         (left, right) =>
@@ -7963,27 +7997,10 @@ export default function Home() {
   );
   const scopedOperationalAlerts = useMemo(() => {
     if (!isOperator) return operationalAlerts;
-    const normalizedNucleus = normalizeMaterial(operatorNucleus);
-    return operationalAlerts.filter((alert) =>
-      normalizeMaterial(`${alert.title} ${alert.detail}`).includes(
-        normalizedNucleus,
-      ),
+    return operationalAlerts.filter(
+      (alert) => alert.scope.nucleus === operatorNucleus,
     );
   }, [isOperator, operationalAlerts, operatorNucleus]);
-  const scopedAlertCounts = useMemo(
-    () => ({
-      dose: scopedOperationalAlerts.filter(
-        (alert) => alert.category === "Aumento de dose na execução",
-      ).length,
-      expired: scopedOperationalAlerts.filter(
-        (alert) => alert.category === "Estoque vencido",
-      ).length,
-      supply: scopedOperationalAlerts.filter(
-        (alert) => alert.category === "Repasse em até 30 dias",
-      ).length,
-    }),
-    [scopedOperationalAlerts],
-  );
   const alertNuclei = useMemo(() => {
     if (isOperator) return operatorHasNucleus ? [operatorNucleus] : [];
     return [
@@ -8017,37 +8034,42 @@ export default function Home() {
       alertGroupFilter !== "Todos" ||
       alertSubgroupFilter !== "Todos";
     if (!hasFilter) return baseAlerts;
-    const rowsInScope = ledger.filter(
-      (row) =>
-        (enforcedNucleus === "Todos" || row.nucleus === enforcedNucleus) &&
-        (alertGroupFilter === "Todos" ||
-          row.merchandiseGroup === alertGroupFilter) &&
+    // Cada alerta carrega núcleo, grupo, subgrupo e materiais de origem. Antes
+    // o filtro buscava esses nomes no texto e um núcleo citado bastava para
+    // o alerta passar em qualquer grupo ou subgrupo.
+    return baseAlerts.filter(
+      ({ scope }) =>
+        (enforcedNucleus === "Todos" || scope.nucleus === enforcedNucleus) &&
+        (alertGroupFilter === "Todos" || scope.group === alertGroupFilter) &&
         (alertSubgroupFilter === "Todos" ||
-          row.subgroup === alertSubgroupFilter) &&
+          scope.subgroup === alertSubgroupFilter) &&
         (!material ||
-          normalizeMaterial(
-            [row.standardMaterial, ...row.stockMaterials].join(" "),
-          ).includes(material)),
+          normalizeMaterial(scope.materials.join(" ")).includes(material)),
     );
-    return baseAlerts.filter((alert) => {
-      const searchable = normalizeMaterial(`${alert.title} ${alert.detail}`);
-      return rowsInScope.some((row) =>
-        [row.nucleus, row.active, row.standardMaterial, ...row.stockMaterials]
-          .filter(Boolean)
-          .some((value) => searchable.includes(normalizeMaterial(value))),
-      );
-    });
   }, [
     alertGroupFilter,
     alertMaterialFilter,
     alertNucleusFilter,
     alertSubgroupFilter,
     isOperator,
-    ledger,
     operatorNucleus,
     operationalAlerts,
     scopedOperationalAlerts,
   ]);
+  const filteredAlertCounts = useMemo(
+    () => ({
+      dose: filteredOperationalAlerts.filter(
+        (alert) => alert.category === "Aumento de dose na execução",
+      ).length,
+      expired: filteredOperationalAlerts.filter(
+        (alert) => alert.category === "Estoque vencido",
+      ).length,
+      supply: filteredOperationalAlerts.filter(
+        (alert) => alert.category === "Repasse em até 30 dias",
+      ).length,
+    }),
+    [filteredOperationalAlerts],
+  );
   const warehouseStockRelations = useMemo(() => {
     const values = new Map<
       string,
@@ -12148,21 +12170,21 @@ export default function Home() {
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <Card
             label="Repasse em até 30 dias"
-            value={scopedAlertCounts.supply}
+            value={filteredAlertCounts.supply}
             note="sem saldo na fazenda"
-            tone={scopedAlertCounts.supply ? "amber" : "slate"}
+            tone={filteredAlertCounts.supply ? "amber" : "slate"}
           />
           <Card
             label="Aumento de dose > 5%"
-            value={scopedAlertCounts.dose}
+            value={filteredAlertCounts.dose}
             note="comparado ao planejado"
-            tone={scopedAlertCounts.dose ? "amber" : "slate"}
+            tone={filteredAlertCounts.dose ? "amber" : "slate"}
           />
           <Card
             label="Estoque vencido"
-            value={scopedAlertCounts.expired}
+            value={filteredAlertCounts.expired}
             note="fazenda e armazém"
-            tone={scopedAlertCounts.expired ? "rose" : "slate"}
+            tone={filteredAlertCounts.expired ? "rose" : "slate"}
           />
           <Card
             label="Farol crítico"
