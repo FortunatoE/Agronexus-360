@@ -59,6 +59,7 @@ import {
   sapIdentifier,
 } from "@/lib/logistics-sap";
 import {
+  sapLotHeaders,
   sapOrderHeaders,
   sapTransitDestinationHeaders,
   sapUnitHeaders,
@@ -3714,6 +3715,10 @@ export default function Home() {
   const [logisticsTab, setLogisticsTab] = useState<
     "emissao" | "viagens" | "rodoviaria"
   >("emissao");
+  // Acompanhamento responde três perguntas em visões separadas.
+  const [monitoringView, setMonitoringView] = useState<
+    "materiais" | "semPlanejamento" | "vencidos"
+  >("materiais");
   const [showOrderPicker, setShowOrderPicker] = useState(false);
   const [logisticsProductFilter, setLogisticsProductFilter] = useState("");
   const [logisticsOrderFilter, setLogisticsOrderFilter] = useState("");
@@ -6145,6 +6150,100 @@ export default function Home() {
     monitoringLedger,
     nucleusFilter,
     plans,
+    query,
+    subgroupFilter,
+  ]);
+
+  // Lotes da ZMM_BATCH com Dt. Validade anterior a hoje e saldo diferente de zero.
+  // A MB52 complementar não traz validade e por isso não entra aqui.
+  const expiredStockLots = useMemo(() => {
+    const today = startOfDay(new Date(clock));
+    const search = normalizeMaterial(query);
+    const rows = datasets.estoque
+      .map((row) => {
+        const expiry = dateFromPlan(
+          readText(
+            row,
+            "Dt. Validade",
+            "Dt Validade",
+            "Data de validade",
+            "Data Validade",
+            "Validade",
+          ),
+        );
+        if (!expiry || expiry >= today) return null;
+        const product = productFor(row, "stock", dimensions);
+        if (product.rawName === "Sem descrição") return null;
+        const amount = standardQuantity(row, "stock", product, dimensions);
+        if (amount === 0) return null;
+        const nucleus = stockNucleusFor(row, dimensions, farmToNucleus);
+        const location = stockLocationFor(row, nucleus);
+        return {
+          active: product.active,
+          amount,
+          days: Math.max(1, -daysFromToday(expiry, new Date(clock))),
+          expiry,
+          location: location.place,
+          locationType: location.type,
+          lot: readText(row, ...sapLotHeaders) || "—",
+          material: product.rawName,
+          merchandiseGroup: product.merchandiseGroup,
+          nucleus,
+          standardMaterial: product.canonicalName,
+          subgroup: product.subgroup,
+          value: readNumber(
+            row,
+            "Valor total",
+            "Valor Total",
+            "Valor",
+            "Val. total",
+            "Valor estoque",
+          ),
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => Boolean(row))
+      .filter((row) => {
+        const line = normalizeMaterial(
+          [
+            row.active,
+            row.standardMaterial,
+            row.material,
+            row.lot,
+            row.nucleus,
+            row.location,
+          ].join(" "),
+        );
+        return (
+          (groupFilter === "Todos" || row.merchandiseGroup === groupFilter) &&
+          (subgroupFilter === "Todos" || row.subgroup === subgroupFilter) &&
+          (nucleusFilter === "Todos" || row.nucleus === nucleusFilter) &&
+          (!search || line.includes(search))
+        );
+      })
+      .sort(
+        (left, right) =>
+          left.active.localeCompare(right.active) ||
+          right.days - left.days ||
+          left.standardMaterial.localeCompare(right.standardMaterial),
+      );
+    const groups = new Map<string, typeof rows>();
+    rows.forEach((row) => {
+      const active = row.active || "Princípio ativo não informado";
+      groups.set(active, [...(groups.get(active) || []), row]);
+    });
+    return [...groups.entries()].map(([active, items]) => ({
+      active,
+      rows: items,
+      amount: items.reduce((sum, row) => sum + row.amount, 0),
+      value: items.reduce((sum, row) => sum + row.value, 0),
+    }));
+  }, [
+    clock,
+    datasets.estoque,
+    dimensions,
+    farmToNucleus,
+    groupFilter,
+    nucleusFilter,
     query,
     subgroupFilter,
   ]);
@@ -11134,13 +11233,88 @@ export default function Home() {
   } else if (active === "Acompanhamento") {
     content = monitoringLedger.length ? (
       <section className="space-y-4">
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+          {(
+            [
+              ["materiais", "Acompanhamento de materiais", executionRows.length],
+              [
+                "semPlanejamento",
+                "Em estoque sem planejamento",
+                stockWithoutPlanning.reduce(
+                  (sum, group) => sum + group.rows.length,
+                  0,
+                ),
+              ],
+              [
+                "vencidos",
+                "Materiais vencidos",
+                expiredStockLots.reduce(
+                  (sum, group) => sum + group.rows.length,
+                  0,
+                ),
+              ],
+            ] as const
+          ).map(([view, label, count]) => (
+            <button
+              className={cn(
+                "inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold",
+                monitoringView === view
+                  ? "bg-emerald-700 text-white"
+                  : "bg-white text-slate-600 hover:bg-slate-100",
+              )}
+              key={view}
+              onClick={() => setMonitoringView(view)}
+              type="button"
+            >
+              {label}
+              <span
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-[11px]",
+                  monitoringView === view
+                    ? "bg-white/20 text-white"
+                    : view === "vencidos" && count
+                      ? "bg-rose-100 text-rose-800"
+                      : "bg-slate-100 text-slate-600",
+                )}
+              >
+                {count}
+              </span>
+            </button>
+          ))}
+        </div>
         <div>
-          <h2 className="font-semibold">Acompanhamento de materiais</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            A visão inicia em Safra. O planejamento é recalculado para o ciclo
-            selecionado; armazéns ficam separados do saldo de fazenda e podem
-            ser detalhados por material e localização.
-          </p>
+          {monitoringView === "materiais" ? (
+            <>
+              <h2 className="font-semibold">Acompanhamento de materiais</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                A visão inicia em Safra. O planejamento é recalculado para o
+                ciclo selecionado; armazéns ficam separados do saldo de fazenda
+                e podem ser detalhados por material e localização.
+              </p>
+            </>
+          ) : monitoringView === "semPlanejamento" ? (
+            <>
+              <h2 className="font-semibold">Em estoque sem planejamento</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Produtos com saldo em fazenda, armazém ou trânsito e nenhuma
+                quantidade planejada
+                {cycleFilter === "Todos" ? "" : ` em ${cycleFilter}`}
+                {cultureFilter === "Todos" ? "" : ` (${cultureFilter})`}, em
+                nenhum núcleo. A coluna “Planejado em” indica se o produto tem
+                planejamento em outro ciclo.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="font-semibold">Materiais vencidos</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Lotes da ZMM_BATCH com Dt. Validade anterior a hoje e saldo em
+                estoque. Ciclo e cultura não se aplicam a esta visão; núcleo,
+                grupo, subgrupo e busca continuam valendo. A MB52 não traz
+                validade e fica de fora.
+              </p>
+            </>
+          )}
         </div>
         <AnalysisFilters
           cultures={filters.cultures}
@@ -11161,6 +11335,8 @@ export default function Home() {
           subgroupFilter={subgroupFilter}
           subgroups={filters.subgroups}
         />
+        {monitoringView === "materiais" ? (
+        <>
         <div className="flex justify-end">
           <button
             className="inline-flex items-center gap-2 rounded-xl border border-emerald-700 px-3 py-2 text-sm font-semibold text-emerald-700"
@@ -11354,17 +11530,9 @@ export default function Home() {
             </tbody>
           </table>
         </div>
-        <div className="pt-4">
-          <h2 className="font-semibold">Estoque sem planejamento</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Produtos com saldo em fazenda, armazém ou trânsito e nenhuma
-            quantidade planejada
-            {cycleFilter === "Todos" ? "" : ` em ${cycleFilter}`}
-            {cultureFilter === "Todos" ? "" : ` (${cultureFilter})`}, em nenhum
-            núcleo. A coluna “Planejado em” indica se o produto tem
-            planejamento em outro ciclo.
-          </p>
-        </div>
+        </>
+        ) : null}
+        {monitoringView === "semPlanejamento" ? (
         <div className="table-scroll rounded-2xl border border-slate-200 bg-white">
           <table className="w-full min-w-[1100px] text-left text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
@@ -11449,6 +11617,86 @@ export default function Home() {
             </tbody>
           </table>
         </div>
+        ) : null}
+        {monitoringView === "vencidos" ? (
+          <div className="table-scroll rounded-2xl border border-slate-200 bg-white">
+            <table className="w-full min-w-[1100px] text-left text-sm">
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                <tr>
+                  {[
+                    "Material padrão",
+                    "Material em estoque",
+                    "Lote",
+                    "Núcleo",
+                    "Local",
+                    "Dt. validade",
+                    "Vencido há",
+                    "Saldo",
+                    "Valor",
+                  ].map((head) => (
+                    <th className="px-3 py-3 font-semibold" key={head}>
+                      {head}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {expiredStockLots.map((group) => (
+                  <Fragment key={group.active}>
+                    <tr className="bg-rose-50/70 text-rose-950">
+                      <td className="px-3 py-2.5 font-semibold" colSpan={9}>
+                        Princípio ativo: {group.active} · saldo vencido{" "}
+                        {formatNumber(group.amount)} ·{" "}
+                        {new Intl.NumberFormat("pt-BR", {
+                          style: "currency",
+                          currency: "BRL",
+                        }).format(group.value)}
+                      </td>
+                    </tr>
+                    {group.rows.map((row, index) => (
+                      <tr key={`${row.material}|${row.lot}|${row.location}|${index}`}>
+                        <td className="px-3 py-3 font-medium">
+                          {row.standardMaterial}
+                        </td>
+                        <td className="px-3 py-3">{row.material}</td>
+                        <td className="px-3 py-3">{row.lot}</td>
+                        <td className="px-3 py-3">{row.nucleus}</td>
+                        <td className="px-3 py-3 text-xs text-slate-600">
+                          {row.locationType} · {row.location}
+                        </td>
+                        <td className="px-3 py-3">
+                          {row.expiry.toLocaleDateString("pt-BR")}
+                        </td>
+                        <td className="px-3 py-3 font-semibold text-rose-700">
+                          {row.days} dia{row.days === 1 ? "" : "s"}
+                        </td>
+                        <td className="px-3 py-3">{formatNumber(row.amount)}</td>
+                        <td className="px-3 py-3">
+                          {new Intl.NumberFormat("pt-BR", {
+                            style: "currency",
+                            currency: "BRL",
+                          }).format(row.value)}
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                ))}
+                {!expiredStockLots.length ? (
+                  <tr>
+                    <td
+                      className="px-4 py-10 text-center text-slate-500"
+                      colSpan={9}
+                    >
+                      {datasets.estoque.length
+                        ? "Nenhum lote vencido com saldo nos filtros atuais."
+                        : "Importe a ZMM_BATCH para ver os lotes vencidos."}
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </section>
     ) : (
       <Empty
