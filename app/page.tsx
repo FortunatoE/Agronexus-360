@@ -3684,6 +3684,21 @@ function StockDetails({
   );
 }
 
+// Soma linhas de um mesmo pedido (mesmo material) numa leitura única: pedido,
+// fornecido e saldo acumulados. A chave identifica o documento e o material.
+function mergeCommercialOrderLines<T extends { key: string; orderNumber: string; item: string; product: string; ordered: number; supplied: number; balance: number }>(lines: T[]): T & { sourceKeys: string[] } {
+  const [first] = lines;
+  return {
+    ...first,
+    sourceKeys: lines.map((line) => line.key),
+    key: `${first.orderNumber}|${lines.map((line) => line.item).sort().join("+")}|${normalizeMaterial(first.product)}`,
+    item: lines.map((line) => line.item).join(", "),
+    ordered: lines.reduce((sum, line) => sum + line.ordered, 0),
+    supplied: lines.reduce((sum, line) => sum + line.supplied, 0),
+    balance: lines.reduce((sum, line) => sum + line.balance, 0),
+  };
+}
+
 // Soma cronogramas do planejamento (mesmo ativo, ciclo e cultura, produtos
 // comerciais diferentes) num só: total, meses e fazendas.
 type MergeableSchedule = {
@@ -4805,7 +4820,7 @@ export default function Home() {
             "Documento de compra",
             "Pedido",
           );
-          const item = readText(row, "Item") || String(index + 1);
+          const item = readText(row, "Item", "Itm", "Item do pedido", "Item pedido", "Item doc.compra") || String(index + 1);
           const product = readText(
             row,
             "Descrição Material",
@@ -5350,7 +5365,8 @@ export default function Home() {
       // O item de um pedido pode mudar depois da distribuição comercial.
       // Por isso, o material é a chave determinante dentro do documento; o
       // item só desempata quando há mais de uma linha do mesmo material.
-      const productCandidates = candidates.filter((order) => {
+      if (!candidates.length) return undefined;
+      const byProduct = candidates.filter((order) => {
         const orderProducts = [order.product, order.standardProduct].map(
           normalizeMaterial,
         );
@@ -5360,13 +5376,33 @@ export default function Home() {
           entry.standardProduct,
         ].some((product) => orderProducts.includes(normalizeMaterial(product)));
       });
+      // Nome comercial diferente do pedido (ex.: fechamento BRAVONIL 720 e
+      // pedido GLIDER 720 SC): o mesmo princípio ativo dentro do documento
+      // vinculado ainda identifica a linha. Documento de uma linha só vale.
+      const activeKey = normalizeMaterial(entry.active);
+      const byActive = byProduct.length || !activeKey || activeKey === normalizeMaterial("Não conciliado")
+        ? []
+        : candidates.filter((order) => normalizeMaterial(order.active) === activeKey);
+      const productCandidates = byProduct.length
+        ? byProduct
+        : byActive.length
+          ? byActive
+          : candidates.length === 1
+            ? candidates
+            : [];
       if (productCandidates.length === 1) return productCandidates[0];
-      if (!entry.closing.orderItem) return undefined;
-      return productCandidates.find(
-        (order) =>
-          normalizeMaterial(order.item) ===
-          normalizeMaterial(entry.closing.orderItem),
-      );
+      if (!productCandidates.length) return undefined;
+      const byItem = entry.closing.orderItem
+        ? productCandidates.find(
+            (order) =>
+              normalizeMaterial(order.item) ===
+              normalizeMaterial(entry.closing.orderItem),
+          )
+        : undefined;
+      if (byItem) return byItem;
+      // Várias linhas do mesmo material no documento e o item não confere
+      // (item renumerado ou não informado): soma as linhas do documento.
+      return mergeCommercialOrderLines(productCandidates);
     };
     return orderForClosing;
   }, [commercialOrders]);
@@ -5389,6 +5425,8 @@ export default function Home() {
       const volume=Math.max(0,Number(entry.closing.totalVolume)||0);
       if (!volume) continue;
       linkedKeys.add(order.key);
+      // Linhas somadas do mesmo documento também deixam de contar como pedido solto.
+      (order as { sourceKeys?: string[] }).sourceKeys?.forEach((key) => linkedKeys.add(key));
       linkedVolumeByOrder.set(order.key,(linkedVolumeByOrder.get(order.key)||0)+volume);
     }
     const rows: (DapPurchase & { plannedKey: string | null; monitoringNucleus: string })[]=[];
