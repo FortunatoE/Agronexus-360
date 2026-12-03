@@ -570,6 +570,8 @@ type CommercialFarmDistributionSuggestion = {
   planned: number;
   share: number;
   stock: number;
+  /** Já aplicado (consumo SAP) no ciclo/cultura, abatido da necessidade. */
+  applied: number;
   suggestedVolume: number;
   /** Embalagens fechadas do volume sugerido (null sem embalagem válida). */
   suggestedPackages: number | null;
@@ -5009,6 +5011,7 @@ export default function Home() {
         return unavailable;
 
       type FarmNeed = {
+        applied: number;
         area: number;
         planned: number;
         stock: number;
@@ -5018,6 +5021,7 @@ export default function Home() {
       const scheduledNeeds: ScheduledNeed[] = [];
       const ensureFarm = (nucleus: string) => {
         const current = farms.get(nucleus) || {
+          applied: 0,
           area: 0,
           planned: 0,
           stock: 0,
@@ -5078,6 +5082,21 @@ export default function Home() {
         if (farm) farm.area += planningArea(row);
       });
 
+      // O que já foi aplicado (consumo SAP) sai da necessidade, como no
+      // Acompanhamento: necessidade = planejado − aplicado − estoque na fazenda.
+      datasets.consumo.forEach((row) => {
+        const consumed = productFor(row, "consumption", dimensions);
+        if (
+          consumed.rawName === "Sem descrição" ||
+          !closingDraftMatch.matches(consumed) ||
+          cycleFor(row, dimensions) !== closingDraft.cycle ||
+          normalizeMaterial(cultureFor(row)) !== culture
+        )
+          return;
+        const farm = farms.get(consumptionNucleusFor(row, dimensions, farmToNucleus));
+        if (farm) farm.applied += standardQuantity(row, "consumption", consumed, dimensions);
+      });
+
       // Apenas saldo físico de fazenda reduz a necessidade da fazenda. O
       // armazém continua disponível como estoque central, sem mascarar o
       // volume que precisa ser direcionado a cada núcleo.
@@ -5104,7 +5123,8 @@ export default function Home() {
       });
       const firstUseByFarm = new Map<string, Date | null>();
       needsByFarm.forEach((needs, nucleus) => {
-        let remainingStock = farms.get(nucleus)?.stock || 0;
+        // Aplicações já feitas cobrem as primeiras datas do planejamento.
+        let remainingStock = (farms.get(nucleus)?.stock || 0) + (farms.get(nucleus)?.applied || 0);
         const firstUse = needs
           .sort((left, right) => left.date.getTime() - right.date.getTime())
           .find((need) => {
@@ -5118,7 +5138,7 @@ export default function Home() {
       });
 
       const totalLiquidNeed = [...farms.values()].reduce(
-        (sum, farm) => sum + Math.max(0, farm.planned - farm.stock),
+        (sum, farm) => sum + Math.max(0, farm.planned - farm.applied - farm.stock),
         0,
       );
       // Com embalagem informada, o rateio sai em embalagens fechadas: no máximo
@@ -5128,14 +5148,14 @@ export default function Home() {
         ? packageAllocation(
             totalVolume,
             packageSize,
-            farmEntries.map(([, farm]) => Math.max(0, farm.planned - farm.stock)),
+            farmEntries.map(([, farm]) => Math.max(0, farm.planned - farm.applied - farm.stock)),
             totalLiquidNeed,
           )
         : null;
       const allocatedVolume = packed ? packed.allocated : Math.min(totalVolume, totalLiquidNeed);
       const rows = farmEntries
         .map(([nucleus, farm], index) => {
-          const uncoveredNeed = Math.max(0, farm.planned - farm.stock);
+          const uncoveredNeed = Math.max(0, farm.planned - farm.applied - farm.stock);
           const share = totalLiquidNeed ? uncoveredNeed / totalLiquidNeed : 0;
           const firstUseDate = firstUseByFarm.get(nucleus) || null;
           return {
@@ -5148,6 +5168,7 @@ export default function Home() {
             planned: farm.planned,
             share,
             stock: farm.stock,
+            applied: farm.applied,
             suggestedVolume: packed ? packed.volumes[index] : allocatedVolume * share,
             suggestedPackages: packed ? packed.packages[index] : null,
             uncoveredNeed,
@@ -5162,7 +5183,7 @@ export default function Home() {
         );
 
       const stockRemainingByFarm = new Map(
-        [...farms.entries()].map(([nucleus, farm]) => [nucleus, farm.stock]),
+        [...farms.entries()].map(([nucleus, farm]) => [nucleus, farm.stock + farm.applied]),
       );
       let remainingVolume = totalVolume;
       let coverageEndDate: Date | null = null;
@@ -5208,6 +5229,7 @@ export default function Home() {
       closingDraft.totalVolume,
       closingDraft.unit,
       closingDraftMatch,
+      datasets.consumo,
       dimensions,
       farmToNucleus,
       plantingAreaRows,
@@ -13633,7 +13655,7 @@ export default function Home() {
                       </h4>
                       <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500">
                         O rateio usa a necessidade líquida de cada núcleo
-                        (planejado menos o estoque físico na fazenda). A área
+                        (planejado menos o já aplicado e o estoque físico na fazenda). A área
                         de plantio sem adubo é exibida para validar a
                         proporcionalidade da demanda.
                       </p>
@@ -13767,6 +13789,7 @@ export default function Home() {
                                   "Fazenda / núcleo",
                                   "Área plantada",
                                   "Planejado",
+                                  "Aplicado",
                                   "Estoque fazenda",
                                   "Necessidade líquida",
                                   "Rateio",
@@ -13799,6 +13822,10 @@ export default function Home() {
                                     </td>
                                     <td className="px-3 py-3">
                                       {formatNumber(row.planned)}{" "}
+                                      {closingDraft.unit || "UN"}
+                                    </td>
+                                    <td className="px-3 py-3">
+                                      {formatNumber(row.applied)}{" "}
                                       {closingDraft.unit || "UN"}
                                     </td>
                                     <td className="px-3 py-3 text-emerald-700">
