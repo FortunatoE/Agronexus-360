@@ -31,6 +31,7 @@ import {
   transitNotificationHeaders,
 } from "@/lib/task-notification";
 import { base64ToBytes } from "@/lib/workspace-base64";
+import { ApplicationMaterialCalendar, type MaterialCalendarGroup, type MaterialCalendarStock } from "@/components/application-material-calendar";
 import { packageAllocation, packageRounding } from "@/lib/package-rounding";
 import { baseStatus, elapsedLabel, freshnessStatus } from "@/lib/data-freshness";
 import { formatPercent, singleValue, summarizeByGroup, unplannedApplication } from "@/lib/execution-indicators";
@@ -1944,14 +1945,15 @@ function calendarMonday(date: Date) {
 }
 
 function PlanningApplicationCalendar({
-  rows, dimensions, farmToNucleus, operatorNucleus,
+  rows, stockRows, dimensions, farmToNucleus, operatorNucleus,
 }: {
   rows: Row[];
+  stockRows: Row[];
   dimensions: DimensionBundle;
   farmToNucleus: Record<string, string>;
   operatorNucleus: string;
 }) {
-  const [view, setView] = useState<"Anual" | "Mensal" | "Semanal">("Mensal");
+  const [view, setView] = useState<"Materiais" | "Anual" | "Mensal" | "Semanal">("Materiais");
   const [cursor, setCursor] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState(() => dateKey(new Date()));
   const [cycle, setCycle] = useState("Todos");
@@ -2014,6 +2016,52 @@ function PlanningApplicationCalendar({
     });
     return { days, months };
   }, [data.events, cycle, culture, nucleus, search]);
+  // Visão por material: material planejado (padrão) - ativo, com o volume por
+  // mês da aplicação e os materiais em estoque que atendem esse padrão.
+  const materialGroups = useMemo(() => {
+    if (view !== "Materiais") return [] as MaterialCalendarGroup[];
+    const term = headerKey(search);
+    const groups = new Map<string, MaterialCalendarGroup & { stockByName: Map<string, MaterialCalendarStock> }>();
+    const ensure = (key: string, material: string, active: string) => {
+      const current = groups.get(key) || { key, material, active, planned: {} as Record<string, number>, stock: 0, stockMaterials: [] as MaterialCalendarStock[], stockByName: new Map<string, MaterialCalendarStock>() };
+      groups.set(key, current);
+      return current;
+    };
+    rows.forEach((row) => {
+      const unit = planningNucleusFor(row, dimensions, farmToNucleus);
+      if (operatorNucleus && unit !== operatorNucleus) return;
+      if (nucleus !== "Todos" && unit !== nucleus) return;
+      if (cycle !== "Todos" && cycleFor(row, dimensions) !== cycle) return;
+      if (culture !== "Todas" && applicationCulture(row) !== culture) return;
+      const product = productFor(row, "planning", dimensions);
+      if (product.rawName === "Sem descrição") return;
+      const date = plannedApplicationDate(row);
+      if (!date) return;
+      const active = product.active === "Não conciliado" ? "" : product.active;
+      const group = ensure(product.canonicalKey, product.canonicalName, active);
+      const month = monthKey(date);
+      group.planned[month] = (group.planned[month] || 0) + standardQuantity(row, "planning", product, dimensions);
+    });
+    stockRows.forEach((row) => {
+      const product = productFor(row, "stock", dimensions);
+      const group = groups.get(product.canonicalKey);
+      if (!group || product.rawName === "Sem descrição") return;
+      const unit = stockNucleusFor(row, dimensions, farmToNucleus);
+      if (operatorNucleus && unit !== operatorNucleus) return;
+      if (nucleus !== "Todos" && unit !== nucleus) return;
+      const amount = quantityFor(row, "stock");
+      if (!amount) return;
+      const standard = standardAmount(amount, product, dimensions);
+      group.stock += standard;
+      const item = group.stockByName.get(product.rawName) || { name: product.rawName, amount: 0, standard: 0 };
+      item.amount += amount;
+      item.standard += standard;
+      group.stockByName.set(product.rawName, item);
+    });
+    return [...groups.values()]
+      .map(({ stockByName, ...group }) => ({ ...group, stockMaterials: [...stockByName.values()].filter((item) => Math.abs(item.amount) > 1e-9).sort((a, b) => b.standard - a.standard) }))
+      .filter((group) => !term || headerKey([group.material, group.active, ...group.stockMaterials.map((item) => item.name)].join(" ")).includes(term));
+  }, [view, rows, stockRows, dimensions, farmToNucleus, operatorNucleus, nucleus, cycle, culture, search]);
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
   const first = view === "Semanal" ? calendarMonday(cursor) : calendarMonday(new Date(year, month, 1));
@@ -2046,19 +2094,19 @@ function PlanningApplicationCalendar({
   return (
     <div className="mt-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
-        <div className="flex flex-wrap items-center gap-2">
+        {view === "Materiais" ? <h3 className="text-lg font-semibold">Aplicações por material</h3> : <div className="flex flex-wrap items-center gap-2">
           <button type="button" aria-label="Período anterior" className="rounded-lg border border-slate-200 px-3 py-2" onClick={() => move(-1)}>‹</button>
           <button type="button" aria-label="Próximo período" className="rounded-lg border border-slate-200 px-3 py-2" onClick={() => move(1)}>›</button>
           <button type="button" className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold" onClick={() => changeDate(new Date())}>Hoje</button>
           <h3 className="text-lg font-semibold capitalize">{heading}</h3>
-        </div>
+        </div>}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-lg border border-slate-200 p-1" aria-label="Visão do calendário">
-            {(["Anual", "Mensal", "Semanal"] as const).map((mode) => (
+            {(["Materiais", "Anual", "Mensal", "Semanal"] as const).map((mode) => (
               <button key={mode} type="button" aria-pressed={view === mode} onClick={() => setView(mode)} className={cn("rounded-md px-3 py-1.5 text-xs font-semibold", view === mode ? "bg-emerald-700 text-white" : "text-slate-600")}>{mode}</button>
             ))}
           </div>
-          <input aria-label="Data do calendário" type="date" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" value={dateKey(cursor)} onChange={(event) => { if (event.target.value) changeDate(new Date(event.target.value + "T00:00:00")); }} />
+          {view !== "Materiais" && <input aria-label="Data do calendário" type="date" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" value={dateKey(cursor)} onChange={(event) => { if (event.target.value) changeDate(new Date(event.target.value + "T00:00:00")); }} />}
         </div>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -2071,11 +2119,13 @@ function PlanningApplicationCalendar({
         <label className="grid gap-1 text-xs font-medium">Núcleo
           <select className="rounded-lg border border-slate-200 px-3 py-2 text-sm" value={nucleus} onChange={(event) => setNucleus(event.target.value)}>{["Todos", ...data.nuclei].map((item) => <option key={item}>{item}</option>)}</select>
         </label>
-        <label className="grid gap-1 text-xs font-medium">Buscar operação ou produto
+        <label className="grid gap-1 text-xs font-medium">{view === "Materiais" ? "Buscar material ou ativo" : "Buscar operação ou produto"}
           <input className="rounded-lg border border-slate-200 px-3 py-2 text-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Produto, operação, talhão..." />
         </label>
       </div>
-      {view === "Anual" ? (
+      {view === "Materiais" ? (
+        <ApplicationMaterialCalendar groups={materialGroups} missingDates={data.missingDates} />
+      ) : view === "Anual" ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 12 }, (_, index) => {
             const date = new Date(year, index, 1);
@@ -2119,12 +2169,12 @@ function PlanningApplicationCalendar({
           </div>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
+      {view !== "Materiais" && <div className="flex flex-wrap items-center gap-2 text-xs">
         {["Safra", "Safrinha", "Sem ciclo"].map((item) => <span key={item} className={cn("rounded border-l-2 px-2 py-1", calendarCycleTone(item))}>{item}</span>)}
         <span className="text-slate-500">Agrupamento por dia, ciclo, cultura, núcleo e operação. Datas previstas, não execução confirmada.</span>
-      </div>
-      {data.missingDates > 0 && <p className="text-xs text-amber-700">{data.missingDates} registros de planejamento sem data reconhecida no escopo de acesso não aparecem no calendário.</p>}
-      {view !== "Anual" && (
+      </div>}
+      {view !== "Materiais" && data.missingDates > 0 && <p className="text-xs text-amber-700">{data.missingDates} registros de planejamento sem data reconhecida no escopo de acesso não aparecem no calendário.</p>}
+      {view !== "Anual" && view !== "Materiais" && (
         <div className="rounded-xl border border-slate-200 p-4">
           <h4 className="font-semibold">Aplicações de {new Date(selectedDay + "T00:00:00").toLocaleDateString("pt-BR")} <span className="text-xs font-normal text-slate-500">· {visibleEvents.length} grupos</span></h4>
           <div className="mt-3 grid gap-2 lg:grid-cols-2">
@@ -11377,7 +11427,7 @@ export default function Home() {
           <button type="button" onClick={() => setShowProvision(true)} disabled={!plans.length} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold disabled:opacity-50">Provisionamento por data</button>
           <button type="button" onClick={() => setCalendarMode("dap")} className={cn("rounded-lg px-4 py-2 text-sm font-semibold", calendarMode === "dap" ? "bg-emerald-700 text-white" : "border border-slate-200")}>Provisionamento por DAP</button>
         </div>
-        {calendarMode === "calendar" ? <PlanningApplicationCalendar rows={plans} dimensions={dimensions} farmToNucleus={farmToNucleus} operatorNucleus={operatorNucleus} /> : <DapProvision plans={plans} consumption={datasets.consumo} ledger={ledger} transitRows={datasets.transito} orders={dapCommercialOrders} commercialAmbiguous={commercialOpenAllocations.ambiguous} dimensions={dimensions} farmToNucleus={farmToNucleus} operatorNucleus={operatorNucleus} purchasesLoaded={!!imports.pedidosCompra} stockLoaded={!!imports.estoque || !!imports.estoqueMb52} transitLoaded={!!imports.transito} consumptionLoaded={!!imports.consumo} />}
+        {calendarMode === "calendar" ? <PlanningApplicationCalendar rows={plans} stockRows={stockRows} dimensions={dimensions} farmToNucleus={farmToNucleus} operatorNucleus={operatorNucleus} /> : <DapProvision plans={plans} consumption={datasets.consumo} ledger={ledger} transitRows={datasets.transito} orders={dapCommercialOrders} commercialAmbiguous={commercialOpenAllocations.ambiguous} dimensions={dimensions} farmToNucleus={farmToNucleus} operatorNucleus={operatorNucleus} purchasesLoaded={!!imports.pedidosCompra} stockLoaded={!!imports.estoque || !!imports.estoqueMb52} transitLoaded={!!imports.transito} consumptionLoaded={!!imports.consumo} />}
       </section>
     );
   } else if (active === "Acompanhamento") {
