@@ -3931,6 +3931,8 @@ export default function Home() {
   );
   const [provisionCycle, setProvisionCycle] = useState("Todos");
   const [provisionCulture, setProvisionCulture] = useState("Todas");
+  const [provisionSearch, setProvisionSearch] = useState("");
+  const [provisionSubgroup, setProvisionSubgroup] = useState("Todos");
   const [provisionUntil, setProvisionUntil] = useState(() => {
     const end = new Date();
     end.setDate(end.getDate() + 15);
@@ -6643,6 +6645,33 @@ export default function Home() {
     isOperator,
     operatorNucleus,
   ]);
+
+  // Busca por princípio ativo/produto e filtro de subgrupo no provisionamento
+  // micro: filtram as linhas já calculadas, sem refazer a conciliação a cada tecla.
+  const provisionSubgroups = useMemo(
+    () => ["Todos", ...[...new Set(provision.rows.map((row) => row.subgroup || "Sem subgrupo"))].sort((a, b) => a.localeCompare(b, "pt-BR"))],
+    [provision.rows],
+  );
+  const provisionView = useMemo(() => {
+    const term = headerKey(provisionSearch.trim());
+    // Subgrupo que sumiu ao mudar datas/cultura volta a "Todos".
+    const subgroup = provisionSubgroups.includes(provisionSubgroup) ? provisionSubgroup : "Todos";
+    const rows = provision.rows.filter(
+      (row) =>
+        (subgroup === "Todos" || (row.subgroup || "Sem subgrupo") === subgroup) &&
+        (!term || headerKey([row.active, row.standardMaterial, ...row.plannedMaterials, ...row.stockMaterials, ...row.codes].join(" ")).includes(term)),
+    );
+    if (rows.length === provision.rows.length) return provision;
+    return {
+      ...provision,
+      rows,
+      demand: rows.reduce((sum, row) => sum + row.demand, 0),
+      farm: rows.reduce((sum, row) => sum + row.farmBalance, 0),
+      pendingOrder: rows.reduce((sum, row) => sum + row.pendingOrder, 0),
+      transit: rows.reduce((sum, row) => sum + row.transit, 0),
+      nucleusSupport: rows.reduce((sum, row) => sum + row.nucleusSupport, 0),
+    };
+  }, [provision, provisionSearch, provisionSubgroup, provisionSubgroups]);
 
   const consolidatedSupply = useMemo(() => {
     const demands: DemandRow[] = ledger
@@ -10654,7 +10683,7 @@ export default function Home() {
   }
   async function exportProvision() {
     const XLSX = await loadXlsx();
-    const summary = provision.rows.map((row) => ({
+    const summary = provisionView.rows.map((row) => ({
       Núcleo: row.nucleus,
       Ciclo: [...new Set(row.cultureBreakdown.map((item) => item.cycle))].join(" / "),
       Cultura: [...new Set(row.cultureBreakdown.map((item) => item.culture))].join(" / "),
@@ -10673,7 +10702,7 @@ export default function Home() {
       "Volume solicitado": row.pendingOrder,
       Situação: row.status,
     }));
-    const details = provision.rows.flatMap((row) => [
+    const details = provisionView.rows.flatMap((row) => [
       ...row.locations
         .filter((location) => location.type !== "Armazém")
         .map((location) => ({
@@ -10718,7 +10747,7 @@ export default function Home() {
       XLSX.utils.json_to_sheet(details),
       "Detalhes",
     );
-    const cultureRows = provision.rows.flatMap((row) => row.cultureBreakdown.map((item) => ({
+    const cultureRows = provisionView.rows.flatMap((row) => row.cultureBreakdown.map((item) => ({
       Núcleo: row.nucleus,
       Ciclo: item.cycle,
       Cultura: item.culture,
@@ -19986,7 +20015,7 @@ export default function Home() {
                 </button>
               </div>
             </div>
-            <div className="grid gap-4 border-b border-slate-100 p-6 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-4 border-b border-slate-100 p-6 sm:grid-cols-2 xl:grid-cols-6">
               <label className="grid gap-1.5 text-sm font-medium">
                 Início
                 <input
@@ -20017,27 +20046,37 @@ export default function Home() {
                   {["Todas", "Soja", "Algodão", "Milho", ...filters.cultures.filter((value) => !["Todos", "Soja", "Algodão", "Milho"].includes(value) && !/^(SOJA|ALGODAO|MILHO)/.test(headerKey(value)))].map((value) => <option key={value}>{value}</option>)}
                 </select>
               </label>
+              <label className="grid gap-1.5 text-sm font-medium">
+                Subgrupo
+                <select className="rounded-lg border border-slate-200 px-3 py-2" value={provisionSubgroups.includes(provisionSubgroup) ? provisionSubgroup : "Todos"} onChange={(event) => setProvisionSubgroup(event.target.value)}>
+                  {provisionSubgroups.map((value) => <option key={value}>{value}</option>)}
+                </select>
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium">
+                Princípio ativo / produto
+                <input className="rounded-lg border border-slate-200 px-3 py-2" onChange={(event) => setProvisionSearch(event.target.value)} placeholder="Digite para filtrar" type="search" value={provisionSearch} />
+              </label>
             </div>
             <div className="grid gap-3 border-b border-slate-100 p-6 sm:grid-cols-5">
-              <Card label="Demanda" value={formatNumber(provision.demand)} />
+              <Card label="Demanda" value={formatNumber(provisionView.demand)} />
               <Card
                 label="Saldo em fazenda"
-                value={formatNumber(provision.farm)}
+                value={formatNumber(provisionView.farm)}
               />
-              <Card label="Trânsito" value={formatNumber(provision.transit)} />
+              <Card label="Trânsito" value={formatNumber(provisionView.transit)} />
               <Card
                 label="Volume solicitado"
-                value={formatNumber(provision.pendingOrder)}
+                value={formatNumber(provisionView.pendingOrder)}
                 note="pedidos pendentes"
               />
               <Card
                 label="Apoio do armazém"
-                value={formatNumber(provision.warehouse)}
+                value={formatNumber(provisionView.warehouse)}
                 note="saldo central compartilhado"
               />
             </div>
             <p className="px-6 py-3 text-xs text-slate-500">
-              {provision.dated
+              {provisionView.dated
                 ? "A demanda foi filtrada por DT_Aplicacao do planejamento."
                 : "Não foi encontrada data prevista reconhecida: a janela usa todas as linhas do filtro."}
               {" "}O saldo físico, trânsito e pedidos são compartilhados por material e núcleo; o planejamento por cultura é exibido separadamente, sem duplicar disponibilidade.
@@ -20064,7 +20103,7 @@ export default function Home() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {provision.rows.map((row) => (
+                  {provisionView.rows.map((row) => (
                     <Fragment key={row.id}>
                       <tr>
                         <td className="px-4 py-3 font-medium">{row.nucleus}</td>
@@ -20143,7 +20182,7 @@ export default function Home() {
                       ))}
                     </Fragment>
                   ))}
-                  {!provision.rows.length ? (
+                  {!provisionView.rows.length ? (
                     <tr>
                       <td
                         className="px-4 py-10 text-center text-slate-500"
