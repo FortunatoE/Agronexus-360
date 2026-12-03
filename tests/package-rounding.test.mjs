@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { packageRounding } from "../lib/package-rounding.ts";
+import { packageAllocation, packageRounding } from "../lib/package-rounding.ts";
 
 test("volume fora da embalagem sugere os volumes fechados abaixo e acima", () => {
   const result = packageRounding(14000, 800);
@@ -29,4 +29,21 @@ test("sem volume ou embalagem válidos não há aviso", () => {
   for (const [volume, size] of [[null, 800], [14000, null], [0, 800], [-5, 800], [14000, 0], [Number.NaN, 800]]) {
     assert.equal(packageRounding(volume, size), null);
   }
+});
+
+test("repartição em embalagens fechadas entre fazendas", () => {
+  const { volumes, packages, allocated } = packageAllocation(12000, 20, [6521, 376.5, 2979, 2819.5, 918, 1566, 2325], 17505);
+  assert.equal(packages.reduce((a, b) => a + b, 0), 600);
+  assert.equal(allocated, 12000);
+  for (const value of volumes) assert.equal(value % 20, 0);
+  assert.deepEqual(packages, [223, 13, 102, 97, 31, 54, 80]);
+});
+
+test("repartição não passa da necessidade nem do volume", () => {
+  // Necessidade de 95 L com embalagem de 20 L: 5 embalagens (100 L), sobra o resto.
+  assert.equal(packageAllocation(1000, 20, [60, 35], 95).allocated, 100);
+  // Volume que não fecha embalagem: só as embalagens inteiras.
+  assert.equal(packageAllocation(1010, 20, [1, 1]).allocated, 1000);
+  assert.equal(packageAllocation(0, 20, [1]).allocated, 0);
+  assert.equal(packageAllocation(100, 20, [0, 0]).allocated, 0);
 });

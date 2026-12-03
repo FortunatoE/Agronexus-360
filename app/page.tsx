@@ -31,7 +31,7 @@ import {
   transitNotificationHeaders,
 } from "@/lib/task-notification";
 import { base64ToBytes } from "@/lib/workspace-base64";
-import { packageRounding } from "@/lib/package-rounding";
+import { packageAllocation, packageRounding } from "@/lib/package-rounding";
 import { baseStatus, elapsedLabel, freshnessStatus } from "@/lib/data-freshness";
 import { formatPercent, singleValue, summarizeByGroup, unplannedApplication } from "@/lib/execution-indicators";
 import { viewFromHash, viewHash } from "@/lib/view-routing";
@@ -570,10 +570,14 @@ type CommercialFarmDistributionSuggestion = {
   share: number;
   stock: number;
   suggestedVolume: number;
+  /** Embalagens fechadas do volume sugerido (null sem embalagem válida). */
+  suggestedPackages: number | null;
   uncoveredNeed: number;
 };
 type CommercialFarmDistributionGuidance = {
   allocatedVolume: number;
+  /** Volume de uma embalagem usado no rateio (null: rateio sem arredondar). */
+  packageSize: number | null;
   coverageEndDate: Date | null;
   firstUseDate: Date | null;
   firstUncoveredDate: Date | null;
@@ -4915,8 +4919,10 @@ export default function Home() {
   const commercialFarmDistributionGuidance =
     useMemo<CommercialFarmDistributionGuidance>(() => {
       const totalVolume = numberFrom(closingDraft.totalVolume);
+      const packageSize = commercialPackageSize(closingDraft.packaging, closingDraft.unit);
       const unavailable: CommercialFarmDistributionGuidance = {
         allocatedVolume: 0,
+        packageSize,
         coverageEndDate: null,
         firstUseDate: null,
         firstUncoveredDate: null,
@@ -5050,9 +5056,20 @@ export default function Home() {
         (sum, farm) => sum + Math.max(0, farm.planned - farm.stock),
         0,
       );
-      const allocatedVolume = Math.min(totalVolume, totalLiquidNeed);
-      const rows = [...farms.entries()]
-        .map(([nucleus, farm]) => {
+      // Com embalagem informada, o rateio sai em embalagens fechadas: no máximo
+      // as que cabem no volume e até a necessidade líquida arredondada para cima.
+      const farmEntries = [...farms.entries()];
+      const packed = packageSize
+        ? packageAllocation(
+            totalVolume,
+            packageSize,
+            farmEntries.map(([, farm]) => Math.max(0, farm.planned - farm.stock)),
+            totalLiquidNeed,
+          )
+        : null;
+      const allocatedVolume = packed ? packed.allocated : Math.min(totalVolume, totalLiquidNeed);
+      const rows = farmEntries
+        .map(([nucleus, farm], index) => {
           const uncoveredNeed = Math.max(0, farm.planned - farm.stock);
           const share = totalLiquidNeed ? uncoveredNeed / totalLiquidNeed : 0;
           const firstUseDate = firstUseByFarm.get(nucleus) || null;
@@ -5066,7 +5083,8 @@ export default function Home() {
             planned: farm.planned,
             share,
             stock: farm.stock,
-            suggestedVolume: allocatedVolume * share,
+            suggestedVolume: packed ? packed.volumes[index] : allocatedVolume * share,
+            suggestedPackages: packed ? packed.packages[index] : null,
             uncoveredNeed,
           };
         })
@@ -5106,6 +5124,7 @@ export default function Home() {
 
       return {
         allocatedVolume,
+        packageSize,
         coverageEndDate,
         firstUseDate,
         firstUncoveredDate,
@@ -5119,8 +5138,10 @@ export default function Home() {
     }, [
       closingDraft.culture,
       closingDraft.cycle,
+      closingDraft.packaging,
       closingDraft.product,
       closingDraft.totalVolume,
+      closingDraft.unit,
       closingDraftMatch,
       dimensions,
       farmToNucleus,
@@ -13643,8 +13664,9 @@ export default function Home() {
                             {closingDraft.unit || "UN"}
                           </p>
                           <p className="text-xs text-slate-600">
-                            excedente sobre a necessidade líquida; pode compor
-                            estoque de segurança no armazém.
+                            {commercialFarmDistributionGuidance.packageSize
+                              ? "excedente sobre a necessidade líquida, em embalagens fechadas; pode compor estoque de segurança no armazém."
+                              : "excedente sobre a necessidade líquida; pode compor estoque de segurança no armazém. Informe a embalagem para ratear em embalagens fechadas."}
                           </p>
                         </div>
                       </div>
@@ -13708,6 +13730,11 @@ export default function Home() {
                                     <td className="px-3 py-3 font-bold text-emerald-800">
                                       {formatNumber(row.suggestedVolume)}{" "}
                                       {closingDraft.unit || "UN"}
+                                      {row.suggestedPackages !== null ? (
+                                        <span className="block text-[11px] font-normal text-slate-500">
+                                          {formatNumber(row.suggestedPackages)} emb. de {formatNumber(commercialFarmDistributionGuidance.packageSize ?? 0)} {closingDraft.unit || "UN"}
+                                        </span>
+                                      ) : null}
                                     </td>
                                     <td className="px-3 py-3">
                                       {formatPlanningDate(row.firstUseDate)}
