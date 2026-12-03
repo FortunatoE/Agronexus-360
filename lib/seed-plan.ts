@@ -335,6 +335,12 @@ export type QuoteAnalysis = SeedQuote & {
   totalBag: number | null;
   costPerHa: number | null;
   presentBag: number | null;
+  /** Meses até o 1º vencimento (0 sem vencimento ou já vencido). */
+  months: number;
+  /** Juros embutidos no bag pelo prazo: custo do bag − custo trazido a hoje. */
+  interestBag: number | null;
+  /** Juros do período em % ((1 + taxa)^meses − 1). */
+  interestPct: number | null;
   missing: string;
   cheapest: boolean;
   best: boolean;
@@ -408,10 +414,16 @@ export function analyzeQuotes(quotes: SeedQuote[], varieties: VarietyLike[], mon
     const toReais = quote.currency === "USD" ? (dollarRate && dollarRate > 0 ? dollarRate : null) : 1;
     const totalBag = quote.bagPrice === null || freightMissing || toReais === null ? null : (quote.bagPrice + (quote.freight === "FOB" ? quote.freightPerBag || 0 : 0)) * toReais;
     const haPerBag = rate ? quote.seedsPerBag / seedsPerHectare(rate, culture, spacing) : null;
-    const months = quote.dueDate ? (new Date(`${quote.dueDate}T00:00:00Z`).getTime() - reference.getTime()) / (30.4375 * 86_400_000) : 0;
+    const rawMonths = quote.dueDate ? (new Date(`${quote.dueDate}T00:00:00Z`).getTime() - reference.getTime()) / (30.4375 * 86_400_000) : 0;
+    const months = Number.isFinite(rawMonths) ? rawMonths : 0;
     const presentBag = totalBag === null ? null : totalBag / Math.pow(1 + monthlyRate, months);
+    // Vencido ou sem vencimento: não há juros de prazo a mostrar.
+    const term = Math.max(0, months);
+    const factor = Math.pow(1 + monthlyRate, term);
+    const interestPct = quote.dueDate ? round((factor - 1) * 100) : null;
+    const interestBag = totalBag === null || !quote.dueDate ? null : round(totalBag - totalBag / factor);
     const missing = quote.bagPrice === null ? "Sem preço" : freightMissing ? "Falta cotar o frete" : toReais === null ? "Informe o dólar" : !rate ? "Sem sem/m" : !quote.dueDate ? "Sem vencimento" : "";
-    return { ...quote, culture, rate, totalBag: totalBag === null ? null : round(totalBag), costPerHa: totalBag !== null && haPerBag ? round(totalBag / haPerBag) : null, presentBag: presentBag === null ? null : round(presentBag), missing, cheapest: false, best: false };
+    return { ...quote, culture, rate, totalBag: totalBag === null ? null : round(totalBag), costPerHa: totalBag !== null && haPerBag ? round(totalBag / haPerBag) : null, presentBag: presentBag === null ? null : round(presentBag), months: round(term), interestBag, interestPct, missing, cheapest: false, best: false };
   });
   const byVariety = new Map<string, QuoteAnalysis[]>();
   for (const row of rows) {

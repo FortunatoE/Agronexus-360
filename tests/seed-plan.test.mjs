@@ -179,3 +179,20 @@ test("premissa Sem. BE: só as culturas marcadas descontam a semente própria", 
   const flagged = seedDistribution(plots, varieties, undefined, undefined, { SOJA: true, ALGODÃO: true, MILHO: false })[0];
   assert.deepEqual([flagged.ownSeedArea, flagged.bagsToBuy], [100, 0]);
 });
+
+test("juros da cotação: parte do custo do bag que é juro pelo prazo até o vencimento", () => {
+  const base = { culture: "SOJA", variety: "SOJA A", status: "", seedsPerMeter: 12, seedsPerBag: 5_000_000, currency: "BRL", freight: "CIF", freightPerBag: null, pickup: "", note: "" };
+  const reference = new Date("2026-12-01T00:00:00Z");
+  const [prazo, semVenc, vencido] = analyzeQuotes([
+    { ...base, id: "a", supplier: "A", bagPrice: 1000, dueDate: "2027-12-01" },
+    { ...base, id: "b", supplier: "B", bagPrice: 1000, dueDate: "" },
+    { ...base, id: "c", supplier: "C", bagPrice: 1000, dueDate: "2026-06-01" },
+  ], [], 0.01, reference);
+  assert.ok(Math.abs(prazo.months - 12) < 0.05);
+  assert.ok(Math.abs(prazo.interestPct - 12.68) < 0.05);
+  assert.equal(prazo.interestBag, Math.round((prazo.totalBag - prazo.presentBag) * 100) / 100);
+  assert.equal(semVenc.interestBag, null);
+  assert.equal(semVenc.interestPct, null);
+  assert.equal(vencido.interestBag, 0);
+  assert.equal(vencido.months, 0);
+});
