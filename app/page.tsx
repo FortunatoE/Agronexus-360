@@ -6154,7 +6154,9 @@ export default function Home() {
       .filter(
         (row) =>
           !plannedByProduct.get(row.canonicalKey) &&
-          row.farmBalance + row.warehouseBalance + row.transit > 0,
+          row.farmBalance + row.warehouseBalance + row.transit > 0 &&
+          // Operador vê só o próprio núcleo (o produto continua sem planejamento em nenhum núcleo).
+          (!isOperator || row.nucleus === operatorNucleus),
       )
       .filter((row) => {
         const line = normalizeMaterial(
@@ -6199,8 +6201,10 @@ export default function Home() {
   }, [
     dimensions,
     groupFilter,
+    isOperator,
     monitoringLedger,
     nucleusFilter,
+    operatorNucleus,
     plans,
     query,
     subgroupFilter,
@@ -6229,6 +6233,8 @@ export default function Home() {
         const amount = standardQuantity(row, "stock", product, dimensions);
         if (amount === 0) return null;
         const nucleus = stockNucleusFor(row, dimensions, farmToNucleus);
+        // Operador vê só os lotes do próprio núcleo.
+        if (isOperator && nucleus !== operatorNucleus) return null;
         const location = stockLocationFor(row, nucleus);
         return {
           active: product.active,
@@ -6295,7 +6301,9 @@ export default function Home() {
     dimensions,
     farmToNucleus,
     groupFilter,
+    isOperator,
     nucleusFilter,
+    operatorNucleus,
     query,
     subgroupFilter,
   ]);
@@ -11369,6 +11377,7 @@ export default function Home() {
                 {cultureFilter === "Todos" ? "" : ` (${cultureFilter})`}, em
                 nenhum núcleo. A coluna “Planejado em” indica se o produto tem
                 planejamento em outro ciclo.
+                {isOperator ? ` Mostrando somente o núcleo ${operatorNucleus}.` : ""}
               </p>
             </>
           ) : (
@@ -11379,6 +11388,7 @@ export default function Home() {
                 estoque. Ciclo e cultura não se aplicam a esta visão; núcleo,
                 grupo, subgrupo e busca continuam valendo. A MB52 não traz
                 validade e fica de fora.
+                {isOperator ? ` Mostrando somente o núcleo ${operatorNucleus}.` : ""}
               </p>
             </>
           )}
@@ -11396,8 +11406,16 @@ export default function Home() {
           onNucleusChange={setNucleusFilter}
           onQueryChange={setQuery}
           onSubgroupChange={setSubgroupFilter}
-          nuclei={monitoringNuclei}
-          nucleusFilter={nucleusFilter}
+          nuclei={
+            isOperator && monitoringView !== "materiais"
+              ? [operatorNucleus]
+              : monitoringNuclei
+          }
+          nucleusFilter={
+            isOperator && monitoringView !== "materiais"
+              ? operatorNucleus
+              : nucleusFilter
+          }
           query={query}
           subgroupFilter={subgroupFilter}
           subgroups={filters.subgroups}
