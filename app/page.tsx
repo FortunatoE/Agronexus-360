@@ -3630,6 +3630,40 @@ function StockDetails({
   );
 }
 
+// Soma cronogramas do planejamento (mesmo ativo, ciclo e cultura, produtos
+// comerciais diferentes) num só: total, meses e fazendas.
+type MergeableSchedule = {
+  active: string;
+  cycle: string;
+  culture: string;
+  merchandiseGroup: string;
+  months: Record<string, number>;
+  deliveryMonths: Record<string, number>;
+  farmSchedules: Map<string, { name: string; planned: number; deliveryMonths: Record<string, number> }>;
+  planned: number;
+  product: string;
+  subgroup: string;
+};
+function mergePlanningSchedules<T extends MergeableSchedule>(list: T[]): T | undefined {
+  if (list.length <= 1) return list[0];
+  const addAll = (target: Record<string, number>, source: Record<string, number>) => {
+    for (const [key, amount] of Object.entries(source)) target[key] = (target[key] || 0) + amount;
+  };
+  const merged: T = { ...list[0], months: {}, deliveryMonths: {}, farmSchedules: new Map(), planned: 0, product: [...new Set(list.map((item) => item.product))].join(" + ") };
+  for (const item of list) {
+    merged.planned += item.planned;
+    addAll(merged.months, item.months);
+    addAll(merged.deliveryMonths, item.deliveryMonths);
+    item.farmSchedules.forEach((farm, key) => {
+      const current = merged.farmSchedules.get(key) || { name: farm.name, planned: 0, deliveryMonths: {} };
+      current.planned += farm.planned;
+      addAll(current.deliveryMonths, farm.deliveryMonths);
+      merged.farmSchedules.set(key, current);
+    });
+  }
+  return merged;
+}
+
 export default function Home() {
   const [active, setActive] = useState(
     () =>
@@ -4853,26 +4887,31 @@ export default function Home() {
     return values;
   }, [dimensions, plans]);
 
+  // A sugestão do fechamento casa o planejamento pelo princípio ativo: um
+  // fechamento de GLIDER 720 SC atende o clorotalonil planejado com outro nome
+  // comercial. Sem ativo conciliado, cai no produto (material padrão).
+  const closingDraftMatch = useMemo(() => {
+    const product = productFor({ Produto: closingDraft.product }, "planning", dimensions);
+    const known = (value: string) => Boolean(value.trim()) && !headerKey(value).includes("NAO CONCILIADO");
+    const active = known(product.active) ? product.active : known(closingDraft.active) ? closingDraft.active.trim() : "";
+    const activeKey = active ? normalizeMaterial(active) : "";
+    return {
+      active,
+      canonicalKey: product.canonicalKey,
+      matches: (other: { active: string; canonicalKey?: string }) =>
+        activeKey ? normalizeMaterial(other.active) === activeKey : other.canonicalKey === product.canonicalKey,
+    };
+  }, [closingDraft.active, closingDraft.product, dimensions]);
+  const closingActiveSchedules = useMemo(
+    () => [...planningDistribution.entries()].filter(([key, schedule]) => closingDraftMatch.matches({ active: schedule.active, canonicalKey: key.split("|", 1)[0] })).map(([, schedule]) => schedule),
+    [closingDraftMatch, planningDistribution],
+  );
   const selectedClosingSchedule = useMemo(() => {
-    const product = productFor(
-      { Produto: closingDraft.product },
-      "planning",
-      dimensions,
-    );
-    return planningDistribution.get(
-      commercialPlanningKey(
-        product.canonicalKey,
-        closingDraft.cycle,
-        closingDraft.culture,
-      ),
-    );
-  }, [
-    closingDraft.cycle,
-    closingDraft.culture,
-    closingDraft.product,
-    dimensions,
-    planningDistribution,
-  ]);
+    const cycle = normalizeMaterial(closingDraft.cycle);
+    const culture = normalizeMaterial(closingDraft.culture);
+    const list = closingActiveSchedules.filter((schedule) => normalizeMaterial(schedule.cycle) === cycle && normalizeMaterial(schedule.culture) === culture);
+    return mergePlanningSchedules(list);
+  }, [closingActiveSchedules, closingDraft.cycle, closingDraft.culture]);
   const commercialFarmDistributionGuidance =
     useMemo<CommercialFarmDistributionGuidance>(() => {
       const totalVolume = numberFrom(closingDraft.totalVolume);
@@ -4889,11 +4928,6 @@ export default function Home() {
         totalLiquidNeed: 0,
         totalVolume,
       };
-      const product = productFor(
-        { Produto: closingDraft.product },
-        "planning",
-        dimensions,
-      );
       const culture = normalizeMaterial(closingDraft.culture);
       if (
         !closingDraft.product.trim() ||
@@ -4924,7 +4958,7 @@ export default function Home() {
       plans.forEach((row) => {
         const plannedProduct = productFor(row, "planning", dimensions);
         if (
-          plannedProduct.canonicalKey !== product.canonicalKey ||
+          !closingDraftMatch.matches(plannedProduct) ||
           cycleFor(row, dimensions) !== closingDraft.cycle ||
           normalizeMaterial(cultureFor(row)) !== culture
         )
@@ -4952,7 +4986,7 @@ export default function Home() {
           ...unavailable,
           reason:
             "Não há planejamento conciliado para " +
-            closingDraft.product +
+            (closingDraftMatch.active ? "o ativo " + closingDraftMatch.active + " (" + closingDraft.product + ")" : closingDraft.product) +
             " em " +
             closingDraft.cycle +
             " / " +
@@ -4978,7 +5012,7 @@ export default function Home() {
       // volume que precisa ser direcionado a cada núcleo.
       stockRows.forEach((row) => {
         const stockProduct = productFor(row, "stock", dimensions);
-        if (stockProduct.canonicalKey !== product.canonicalKey) return;
+        if (!closingDraftMatch.matches(stockProduct)) return;
         const nucleus = stockNucleusFor(row, dimensions, farmToNucleus);
         const location = stockLocationFor(row, nucleus);
         if (location.type !== "Fazenda") return;
@@ -5087,6 +5121,7 @@ export default function Home() {
       closingDraft.cycle,
       closingDraft.product,
       closingDraft.totalVolume,
+      closingDraftMatch,
       dimensions,
       farmToNucleus,
       plantingAreaRows,
@@ -10031,22 +10066,13 @@ export default function Home() {
   function suggestFarmDeliveries() {
     const volume = closingDraftNumber(closingDraft.totalVolume);
     const size = commercialPackageSize(closingDraft.packaging, closingDraft.unit);
-    const draftProduct = productFor(
-      { Produto: closingDraft.product },
-      "planning",
-      dimensions,
+    const cultureSchedules = closingActiveSchedules.filter(
+      (item) => normalizeMaterial(item.culture) === normalizeMaterial(closingDraft.culture),
     );
-    const matchingSchedules = [...planningDistribution.entries()]
-      .filter(
-        ([key, schedule]) =>
-          key.split("|", 1)[0] === draftProduct.canonicalKey &&
-          normalizeMaterial(schedule.culture) ===
-            normalizeMaterial(closingDraft.culture),
-      )
-      .map(([, schedule]) => schedule);
+    const availableCycles = [...new Set(cultureSchedules.map((item) => item.cycle))];
     const schedule =
       selectedClosingSchedule ||
-      (matchingSchedules.length === 1 ? matchingSchedules[0] : undefined);
+      (availableCycles.length === 1 ? mergePlanningSchedules(cultureSchedules) : undefined);
     const manuallyChosenFarms = [...new Map(closingDeliveries
       .filter(({ farm }) => normalizeMaterial(farm))
       .map(({ farm }) => [normalizeMaterial(farm), farm.trim()])).values()];
@@ -10056,13 +10082,12 @@ export default function Home() {
           .filter((farm) => farm.planned > 0)
           .map((farm) => farm.name);
     if (!schedule || !farms.length || volume === null || volume <= 0) {
-      const availableCycles = [...new Set(matchingSchedules.map((item) => item.cycle))];
       setClosingMessage(
         availableCycles.length
-          ? "O produto está planejado em " +
+          ? (closingDraftMatch.active ? "O ativo " + closingDraftMatch.active : "O produto") + " está planejado em " +
               availableCycles.join(" / ") +
               ". Ajuste o ciclo da distribuição para sugerir as fazendas."
-          : "Não há planejamento conciliado para este produto e cultura. Confira o produto, a cultura e as dimensões antes de sugerir.",
+          : "Não há planejamento conciliado para " + (closingDraftMatch.active ? "o ativo " + closingDraftMatch.active : "este produto") + " nesta cultura. Confira o produto, a cultura e as dimensões antes de sugerir.",
       );
       return;
     }
