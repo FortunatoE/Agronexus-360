@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeBase } from "../api/_generated/plot-base.mjs";
-import { analyzeQuotes, closingMetrics, closingSummary, leftoverEstimate, normalizeOwnSeed, normalizePackaging, parseSeedWorkbook, plannedVarietyKeys, quoteCoverage, seedDistribution, varietyKey } from "../api/_generated/seed-plan.mjs";
+import { analyzeQuotes, compareSuppliers, compareVarieties, closingMetrics, closingSummary, leftoverEstimate, normalizeOwnSeed, normalizePackaging, parseSeedWorkbook, plannedVarietyKeys, quoteCoverage, seedDistribution, varietyKey } from "../api/_generated/seed-plan.mjs";
 
 const varieties = [
   { name: "SOJA A", nameBJ: "SOJA A BJ", culture: "SOJA", seedsPerMeter: 15 },
@@ -58,6 +58,23 @@ test("cotações: mais barato pelo custo do bag com frete; compensa mais pelo cu
   assert.equal(by.F4.cheapest, true, "sem vencimento ainda concorre ao mais barato");
   assert.equal(by.F4.best, false, "mas não ao que compensa mais");
   assert.equal(by.F2.best, true, "pagar 12 meses depois compensa a 2% a.m.");
+});
+
+test("comparativos: variedades pelo custo hoje/ha da cotação que compensa mais; fornecedores pela diferença", () => {
+  const quote = (changes) => ({ id: `${changes.supplier}-${changes.variety}`, culture: "SOJA", status: "", seedsPerMeter: null, seedsPerBag: 5_000_000, currency: "BRL", freight: "CIF", freightPerBag: null, dueDate: "2027-01-01", pickup: "", note: "", ...changes });
+  const rows = analyzeQuotes([
+    quote({ supplier: "F1", variety: "SOJA A", bagPrice: 480 }),
+    quote({ supplier: "F2", variety: "SOJA A", bagPrice: 450 }),
+    quote({ supplier: "F1", variety: "SOJA B", bagPrice: 600, seedsPerMeter: 12 }),
+  ], varieties, 0, new Date("2026-12-01T00:00:00Z"));
+  assert.deepEqual(rows.map((row) => row.presentPerHa), [32, 30, 32], "bag ÷ hectares por bag (15 ha no A; 18,75 ha no B com 12 sem/m)");
+  const byVariety = compareVarieties(rows, varieties);
+  assert.deepEqual(byVariety.map((item) => [item.variety, item.rank, item.best.supplier, item.diffPerHa, item.diffPct]), [["SOJA A", 1, "F2", 0, 0], ["SOJA B", 2, "F1", 2, 6.7]]);
+  assert.deepEqual([byVariety[0].minPerHa, byVariety[0].maxPerHa, byVariety[0].suppliers], [30, 32, 2]);
+  const bySupplier = compareSuppliers(rows, byVariety, varieties);
+  assert.deepEqual(bySupplier.suppliers.map((item) => [item.name, item.varieties, item.wins]), [["F2", 1, 1], ["F1", 2, 1]]);
+  const keyA = byVariety[0].key;
+  assert.deepEqual([bySupplier.cells[keyA].F2.isBest, bySupplier.cells[keyA].F1.abovePct], [true, 6.7]);
 });
 
 test("cotação em dólar: valor e frete convertidos pelo dólar informado antes de comparar", () => {

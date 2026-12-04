@@ -335,6 +335,8 @@ export type QuoteAnalysis = SeedQuote & {
   totalBag: number | null;
   costPerHa: number | null;
   presentBag: number | null;
+  /** Custo trazido a hoje por hectare: a medida que permite comparar variedades e embalagens diferentes. */
+  presentPerHa: number | null;
   /** Meses até o 1º vencimento (0 sem vencimento ou já vencido). */
   months: number;
   /** Juros embutidos no bag pelo prazo: custo do bag − custo trazido a hoje. */
@@ -423,7 +425,7 @@ export function analyzeQuotes(quotes: SeedQuote[], varieties: VarietyLike[], mon
     const interestPct = quote.dueDate ? round((factor - 1) * 100) : null;
     const interestBag = totalBag === null || !quote.dueDate ? null : round(totalBag - totalBag / factor);
     const missing = quote.bagPrice === null ? "Sem preço" : freightMissing ? "Falta cotar o frete" : toReais === null ? "Informe o dólar" : !rate ? "Sem sem/m" : !quote.dueDate ? "Sem vencimento" : "";
-    return { ...quote, culture, rate, totalBag: totalBag === null ? null : round(totalBag), costPerHa: totalBag !== null && haPerBag ? round(totalBag / haPerBag) : null, presentBag: presentBag === null ? null : round(presentBag), months: round(term), interestBag, interestPct, missing, cheapest: false, best: false };
+    return { ...quote, culture, rate, totalBag: totalBag === null ? null : round(totalBag), costPerHa: totalBag !== null && haPerBag ? round(totalBag / haPerBag) : null, presentBag: presentBag === null ? null : round(presentBag), presentPerHa: presentBag !== null && haPerBag ? round(presentBag / haPerBag) : null, months: round(term), interestBag, interestPct, missing, cheapest: false, best: false };
   });
   const byVariety = new Map<string, QuoteAnalysis[]>();
   for (const row of rows) {
@@ -441,6 +443,113 @@ export function analyzeQuotes(quotes: SeedQuote[], varieties: VarietyLike[], mon
     for (const row of dated) row.best = row.presentBag === best;
   }
   return rows;
+}
+
+// Comparativo entre variedades (dentro de cada cultura): cada variedade entra com a cotação que
+// compensa mais, medida pelo custo trazido a hoje por hectare, que vale para bags e densidades diferentes.
+export type VarietyComparison = {
+  key: string;
+  culture: string;
+  variety: string;
+  quotes: number;
+  suppliers: number;
+  best: QuoteAnalysis | null;
+  cheapest: QuoteAnalysis | null;
+  /** Faixa do custo hoje/ha entre as cotações da variedade (diferença entre fornecedores). */
+  minPerHa: number | null;
+  maxPerHa: number | null;
+  /** Posição na cultura (1 = compensa mais); null quando falta preço, vencimento ou sem/m. */
+  rank: number | null;
+  /** Quanto a melhor cotação desta variedade fica acima da 1ª da cultura. */
+  diffPerHa: number | null;
+  diffPct: number | null;
+};
+
+export function compareVarieties(rows: QuoteAnalysis[], varieties: VarietyLike[]): VarietyComparison[] {
+  const groups = new Map<string, QuoteAnalysis[]>();
+  for (const row of rows) {
+    const key = varietyKey(varieties, row.culture, row.variety);
+    groups.set(key, [...(groups.get(key) || []), row]);
+  }
+  const list: VarietyComparison[] = [...groups.entries()].map(([key, items]) => {
+    const perHa = items.map((row) => row.presentPerHa).filter((value): value is number => value !== null);
+    return {
+      key,
+      culture: items[0].culture,
+      variety: canonicalVariety(varieties, items[0].variety) || items[0].variety,
+      quotes: items.length,
+      suppliers: new Set(items.map((row) => plainName(row.supplier)).filter(Boolean)).size,
+      best: items.find((row) => row.best) ?? null,
+      cheapest: items.find((row) => row.cheapest) ?? null,
+      minPerHa: perHa.length ? Math.min(...perHa) : null,
+      maxPerHa: perHa.length ? Math.max(...perHa) : null,
+      rank: null,
+      diffPerHa: null,
+      diffPct: null,
+    };
+  });
+  for (const culture of new Set(list.map((item) => item.culture))) {
+    const ranked = list
+      .filter((item) => item.culture === culture && item.best?.presentPerHa != null)
+      .sort((a, b) => (a.best!.presentPerHa as number) - (b.best!.presentPerHa as number));
+    const leader = ranked[0]?.best?.presentPerHa ?? null;
+    ranked.forEach((item, index) => {
+      const value = item.best!.presentPerHa as number;
+      item.rank = index + 1;
+      item.diffPerHa = leader === null ? null : round(value - leader);
+      item.diffPct = leader ? Math.round(((value - leader) / leader) * 1000) / 10 : null;
+    });
+  }
+  return list.sort((a, b) => a.culture.localeCompare(b.culture, "pt-BR") || (a.rank ?? 9999) - (b.rank ?? 9999) || a.variety.localeCompare(b.variety, "pt-BR"));
+}
+
+// Comparativo entre fornecedores: em cada variedade, a melhor cotação de cada fornecedor (custo hoje/ha)
+// e quanto ela fica acima da que compensa mais; no fornecedor, em quantas ganha e a média acima.
+export type SupplierCell = { quote: QuoteAnalysis; isBest: boolean; abovePct: number | null };
+export type SupplierComparison = {
+  suppliers: { key: string; name: string; varieties: number; wins: number; avgAbovePct: number | null }[];
+  /** cells[chave da variedade][chave do fornecedor] */
+  cells: Record<string, Record<string, SupplierCell>>;
+};
+
+export function compareSuppliers(rows: QuoteAnalysis[], comparison: VarietyComparison[], varieties: VarietyLike[]): SupplierComparison {
+  const cells: SupplierComparison["cells"] = {};
+  const names = new Map<string, string>();
+  const reference = new Map(comparison.map((item) => [item.key, item]));
+  for (const row of rows) {
+    const supplierKey = plainName(row.supplier);
+    if (!supplierKey) continue;
+    if (!names.has(supplierKey)) names.set(supplierKey, row.supplier.trim());
+    const key = varietyKey(varieties, row.culture, row.variety);
+    const current = cells[key]?.[supplierKey];
+    const best = reference.get(key)?.best ?? null;
+    const isBest = Boolean(best && row.id === best.id);
+    // A que compensa mais sempre representa o seu fornecedor; senão, a de menor custo hoje/ha.
+    const take = !current || isBest || (!current.isBest && (row.presentPerHa ?? Infinity) < (current.quote.presentPerHa ?? Infinity));
+    if (!take) continue;
+    const ref = best?.presentPerHa ?? null;
+    cells[key] = {
+      ...(cells[key] || {}),
+      [supplierKey]: {
+        quote: row,
+        isBest,
+        abovePct: ref && row.presentPerHa !== null ? Math.round(((row.presentPerHa - ref) / ref) * 1000) / 10 : null,
+      },
+    };
+  }
+  const suppliers = [...names.entries()].map(([key, name]) => {
+    const mine = Object.values(cells).map((byVariety) => byVariety[key]).filter((cell): cell is SupplierCell => Boolean(cell));
+    const above = mine.map((cell) => cell.abovePct).filter((value): value is number => value !== null);
+    return {
+      key,
+      name,
+      varieties: mine.length,
+      wins: mine.filter((cell) => cell.isBest).length,
+      avgAbovePct: above.length ? Math.round((above.reduce((sum, value) => sum + value, 0) / above.length) * 10) / 10 : null,
+    };
+  });
+  suppliers.sort((a, b) => b.wins - a.wins || (a.avgAbovePct ?? Infinity) - (b.avgAbovePct ?? Infinity) || a.name.localeCompare(b.name, "pt-BR"));
+  return { suppliers, cells };
 }
 
 export function leftoverEstimate(leftover: SeedLeftover, varieties: VarietyLike[], spacing: SeedSpacing = rowSpacing, packaging: SeedPackaging = defaultSeedsPerBag) {

@@ -320,6 +320,7 @@ function analyzeQuotes(quotes, varieties, monthlyRate, reference, dollarRate = n
 			totalBag: totalBag === null ? null : round(totalBag),
 			costPerHa: totalBag !== null && haPerBag ? round(totalBag / haPerBag) : null,
 			presentBag: presentBag === null ? null : round(presentBag),
+			presentPerHa: presentBag !== null && haPerBag ? round(presentBag / haPerBag) : null,
 			months: round(term),
 			interestBag,
 			interestPct,
@@ -343,6 +344,81 @@ function analyzeQuotes(quotes, varieties, monthlyRate, reference, dollarRate = n
 		for (const row of dated) row.best = row.presentBag === best;
 	}
 	return rows;
+}
+function compareVarieties(rows, varieties) {
+	const groups = /* @__PURE__ */ new Map();
+	for (const row of rows) {
+		const key = varietyKey(varieties, row.culture, row.variety);
+		groups.set(key, [...groups.get(key) || [], row]);
+	}
+	const list = [...groups.entries()].map(([key, items]) => {
+		const perHa = items.map((row) => row.presentPerHa).filter((value) => value !== null);
+		return {
+			key,
+			culture: items[0].culture,
+			variety: canonicalVariety(varieties, items[0].variety) || items[0].variety,
+			quotes: items.length,
+			suppliers: new Set(items.map((row) => plainName(row.supplier)).filter(Boolean)).size,
+			best: items.find((row) => row.best) ?? null,
+			cheapest: items.find((row) => row.cheapest) ?? null,
+			minPerHa: perHa.length ? Math.min(...perHa) : null,
+			maxPerHa: perHa.length ? Math.max(...perHa) : null,
+			rank: null,
+			diffPerHa: null,
+			diffPct: null
+		};
+	});
+	for (const culture of new Set(list.map((item) => item.culture))) {
+		const ranked = list.filter((item) => item.culture === culture && item.best?.presentPerHa != null).sort((a, b) => a.best.presentPerHa - b.best.presentPerHa);
+		const leader = ranked[0]?.best?.presentPerHa ?? null;
+		ranked.forEach((item, index) => {
+			const value = item.best.presentPerHa;
+			item.rank = index + 1;
+			item.diffPerHa = leader === null ? null : round(value - leader);
+			item.diffPct = leader ? Math.round((value - leader) / leader * 1e3) / 10 : null;
+		});
+	}
+	return list.sort((a, b) => a.culture.localeCompare(b.culture, "pt-BR") || (a.rank ?? 9999) - (b.rank ?? 9999) || a.variety.localeCompare(b.variety, "pt-BR"));
+}
+function compareSuppliers(rows, comparison, varieties) {
+	const cells = {};
+	const names = /* @__PURE__ */ new Map();
+	const reference = new Map(comparison.map((item) => [item.key, item]));
+	for (const row of rows) {
+		const supplierKey = plainName(row.supplier);
+		if (!supplierKey) continue;
+		if (!names.has(supplierKey)) names.set(supplierKey, row.supplier.trim());
+		const key = varietyKey(varieties, row.culture, row.variety);
+		const current = cells[key]?.[supplierKey];
+		const best = reference.get(key)?.best ?? null;
+		const isBest = Boolean(best && row.id === best.id);
+		if (!(!current || isBest || !current.isBest && (row.presentPerHa ?? Infinity) < (current.quote.presentPerHa ?? Infinity))) continue;
+		const ref = best?.presentPerHa ?? null;
+		cells[key] = {
+			...cells[key] || {},
+			[supplierKey]: {
+				quote: row,
+				isBest,
+				abovePct: ref && row.presentPerHa !== null ? Math.round((row.presentPerHa - ref) / ref * 1e3) / 10 : null
+			}
+		};
+	}
+	const suppliers = [...names.entries()].map(([key, name]) => {
+		const mine = Object.values(cells).map((byVariety) => byVariety[key]).filter((cell) => Boolean(cell));
+		const above = mine.map((cell) => cell.abovePct).filter((value) => value !== null);
+		return {
+			key,
+			name,
+			varieties: mine.length,
+			wins: mine.filter((cell) => cell.isBest).length,
+			avgAbovePct: above.length ? Math.round(above.reduce((sum, value) => sum + value, 0) / above.length * 10) / 10 : null
+		};
+	});
+	suppliers.sort((a, b) => b.wins - a.wins || (a.avgAbovePct ?? Infinity) - (b.avgAbovePct ?? Infinity) || a.name.localeCompare(b.name, "pt-BR"));
+	return {
+		suppliers,
+		cells
+	};
 }
 function leftoverEstimate(leftover, varieties, spacing = rowSpacing, packaging = defaultSeedsPerBag) {
 	const culture = cultureOfVariety(varieties, leftover.variety);
@@ -486,4 +562,4 @@ function parseSeedWorkbook(sheets) {
 	};
 }
 //#endregion
-export { analyzeQuotes, canonicalVariety, catalogEntry, closingMetrics, closingSummary, cultureOf, defaultOwnSeed, defaultSeedsPerBag, defaultThousandSeedWeight, leftoverEstimate, normalizeClosing, normalizeLeftover, normalizeOwnSeed, normalizePackaging, normalizeQuote, normalizeSeedData, normalizeSpacing, parseClosingSheet, parseLeftoverSheet, parseQuoteSheet, parseSeedWorkbook, plainName, plannedVarietyKeys, quoteCoverage, quoteCurrencies, rowSpacing, seedCultures, seedDistribution, seedsPerBagOf, seedsPerHectare, varietyKey };
+export { analyzeQuotes, canonicalVariety, catalogEntry, closingMetrics, closingSummary, compareSuppliers, compareVarieties, cultureOf, defaultOwnSeed, defaultSeedsPerBag, defaultThousandSeedWeight, leftoverEstimate, normalizeClosing, normalizeLeftover, normalizeOwnSeed, normalizePackaging, normalizeQuote, normalizeSeedData, normalizeSpacing, parseClosingSheet, parseLeftoverSheet, parseQuoteSheet, parseSeedWorkbook, plainName, plannedVarietyKeys, quoteCoverage, quoteCurrencies, rowSpacing, seedCultures, seedDistribution, seedsPerBagOf, seedsPerHectare, varietyKey };

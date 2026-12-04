@@ -9,6 +9,10 @@ import type { PlotBase } from "@/lib/plot-base";
 import {
   analyzeQuotes,
   catalogEntry,
+  compareSuppliers,
+  compareVarieties,
+  type SupplierComparison,
+  type VarietyComparison,
   closingMetrics,
   closingSummary,
   defaultThousandSeedWeight,
@@ -251,6 +255,7 @@ export function SeedPlanView({ base, editing, onChange }: { base: PlotBase; edit
           setQuote={setQuote}
           spacing={spacing}
           coverage={(row) => quoteCoverage(row, distribution, summary, base.varieties, spacing, packaging)}
+          varieties={base.varieties}
         />
       ) : null}
 
@@ -408,7 +413,7 @@ function PlanFlag({ planned }: { planned: boolean }) {
   );
 }
 
-function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd, onRemove, rate, setQuote, spacing }: { analysis: ReturnType<typeof analyzeQuotes>; catalogRate: (variety: string) => number | null; coverage: (row: ReturnType<typeof analyzeQuotes>[number]) => QuoteCoverage; isPlanned: (culture: string, variety: string) => boolean; editing: boolean; spacing: SeedData["seedSpacing"]; onAdd: () => void; onRemove: (id: string) => void; rate: number; setQuote: (id: string, changes: Partial<SeedQuote>) => void }) {
+function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd, onRemove, rate, setQuote, spacing, varieties }: { varieties: PlotBase["varieties"]; analysis: ReturnType<typeof analyzeQuotes>; catalogRate: (variety: string) => number | null; coverage: (row: ReturnType<typeof analyzeQuotes>[number]) => QuoteCoverage; isPlanned: (culture: string, variety: string) => boolean; editing: boolean; spacing: SeedData["seedSpacing"]; onAdd: () => void; onRemove: (id: string) => void; rate: number; setQuote: (id: string, changes: Partial<SeedQuote>) => void }) {
   const groups = new Map<string, typeof analysis>();
   for (const row of analysis) {
     const key = plainName(row.variety) || row.id;
@@ -422,62 +427,30 @@ function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd
   };
   const extras = optionalColumns.filter((column) => column.key !== "semM" && shown.includes(column.key));
   const showRate = editing || shown.includes("semM");
-  const best = [...groups.values()]
-    .map((rows) => ({ variety: rows[0].variety, planned: isPlanned(rows[0].culture, rows[0].variety), count: rows.length, cheapest: rows.find((row) => row.cheapest), best: rows.find((row) => row.best) }))
-    .sort((a, b) => a.variety.localeCompare(b.variety, "pt-BR"));
+  // Três perguntas, três visões: qual variedade compensa mais (e o comparativo entre variedades),
+  // o comparativo entre fornecedores, e a lista de todas as cotações (onde também se edita).
+  const [lens, setLens] = useState<QuoteLens>("variedades");
+  const byVariety = useMemo(() => compareVarieties(analysis, varieties), [analysis, varieties]);
+  const bySupplier = useMemo(() => compareSuppliers(analysis, byVariety, varieties), [analysis, byVariety, varieties]);
+  const showList = editing || lens === "cotacoes";
   return (
     <div className="mt-3 space-y-4">
-      <p className="text-xs text-slate-500">
-        <strong>Mais barato</strong>: menor custo total do bag (valor + frete quando FOB). <strong>Compensa mais</strong>: menor custo trazido a hoje pela taxa de {decimal.format(rate * 100)}% a.m. — vencimento mais longo pesa a favor. <strong>Juros (prazo)</strong>: quanto do custo do bag é juro pelo prazo até o 1º vencimento, na mesma taxa (custo bag − custo hoje). Cotação em dólar (valor e frete) é convertida pelo dólar informado; custos sempre em reais. Custo/ha usa o sem/m da cotação (ou do catálogo) e o espaçamento configurado (soja {decimal.format(spacing.SOJA)} m, algodão {decimal.format(spacing.ALGODÃO)} m); no milho, a população por hectare. Algodão e milho são cotados por saco.
-      </p>
       {!editing ? (
-        <div className="overflow-auto rounded-xl border border-slate-200">
-          {/* Dois blocos lado a lado, cada um com a sua cotação: o valor de um não pode parecer do outro. */}
-          <table className="w-full min-w-[1080px] text-sm">
-            <thead className="text-xs uppercase text-slate-600">
-              <tr>
-                <th className={`${th} bg-slate-50 align-bottom`} rowSpan={2}>Variedade</th>
-                <th className={`${th} bg-slate-50 align-bottom`} rowSpan={2}>Cotações</th>
-                <th className={`${th} border-l-2 border-sky-300 bg-sky-50 text-sky-900`} colSpan={2}>Mais barato <span className="font-normal normal-case text-sky-800">· menor custo do bag</span></th>
-                <th className={`${th} border-l-2 border-emerald-300 bg-emerald-50 text-emerald-900`} colSpan={6}>Compensa mais <span className="font-normal normal-case text-emerald-800">· menor custo trazido a hoje</span></th>
-              </tr>
-              <tr>
-                <th className={`${th} border-l-2 border-sky-300 bg-sky-50/60`}>Fornecedor</th>
-                <th className="px-2 py-2 text-right font-semibold bg-sky-50/60">Custo bag</th>
-                <th className={`${th} border-l-2 border-emerald-300 bg-emerald-50/60`}>Fornecedor</th>
-                <th className="px-2 py-2 text-right font-semibold bg-emerald-50/60">Custo bag</th>
-                <th className={`${th} bg-emerald-50/60`}>1º venc.</th>
-                <th className="px-2 py-2 text-right font-semibold bg-emerald-50/60">Juros (prazo)</th>
-                <th className="px-2 py-2 text-right font-semibold bg-emerald-50/60">Custo hoje</th>
-                <th className="px-2 py-2 text-right font-semibold bg-emerald-50/60">Custo/ha</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {best.map((row) => {
-                const same = Boolean(row.best && row.cheapest && row.best.id === row.cheapest.id);
-                return (
-                  <tr className={row.planned ? undefined : "bg-amber-50/50"} key={row.variety}>
-                    <td className={`${td} border-l-4 font-medium ${row.planned ? "border-l-emerald-500" : "border-l-amber-400"}`}>{row.variety}<PlanFlag planned={row.planned} /></td>
-                    <td className={num}>{row.count}</td>
-                    <td className={`${td} border-l-2 border-sky-200 font-semibold text-sky-900`}>{row.cheapest?.supplier || <span className="font-normal text-slate-400">sem preço completo</span>}</td>
-                    <td className={num}>{fmtMoney(row.cheapest?.totalBag ?? null)}</td>
-                    <td className={`${td} border-l-2 border-emerald-200 font-semibold text-emerald-800`}>
-                      {row.best?.supplier || "—"}
-                      {same ? <span className="block text-[10px] font-normal text-slate-500">também é a mais barata</span> : null}
-                    </td>
-                    <td className={num}>{fmtMoney(row.best?.totalBag ?? null)}</td>
-                    <td className={td}>{row.best ? fmtDate(row.best.dueDate) : "—"}{row.best ? <DueWarning days={daysPastDue(row.best.dueDate)} /> : null}</td>
-                    <td className={num}><InterestCell row={row.best} /></td>
-                    <td className={`${num} font-semibold`}>{fmtMoney(row.best?.presentBag ?? null)}</td>
-                    <td className={num}>{fmtMoney(row.best?.costPerHa ?? null)}</td>
-                  </tr>
-                );
-              })}
-              {!best.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={10}>Nenhuma cotação nos filtros. Em edição, use “Carregar sementes da planilha” ou “+ Cotação”.</td></tr> : null}
-            </tbody>
-          </table>
+        <div aria-label="Visão das cotações" className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1 w-fit" role="tablist">
+          {quoteLenses.map(([key, label]) => (
+            <button aria-selected={lens === key} className={`min-h-9 rounded-lg px-3 text-sm font-semibold ${lens === key ? "bg-white text-emerald-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`} key={key} onClick={() => setLens(key)} role="tab" type="button">{label}</button>
+          ))}
         </div>
       ) : null}
+      {!editing && lens === "variedades" ? <VarietyRanking isPlanned={isPlanned} items={byVariety} /> : null}
+      {!editing && lens === "fornecedores" ? <SupplierMatrix comparison={bySupplier} isPlanned={isPlanned} items={byVariety} /> : null}
+      <details className="text-xs text-slate-500">
+        <summary className="cursor-pointer font-semibold text-slate-600">Como os custos são calculados</summary>
+        <p className="mt-1">
+          <strong>Custo hoje/ha</strong>: custo do bag trazido a hoje pela taxa de {decimal.format(rate * 100)}% a.m., dividido pelos hectares que o bag planta (sementes do bag ÷ sementes por hectare da variedade). É a medida usada para comparar variedades e fornecedores, porque considera prazo, embalagem e sem/m. <strong>Mais barato</strong>: menor custo total do bag (valor + frete quando FOB). <strong>Compensa mais</strong>: menor custo trazido a hoje — vencimento mais longo pesa a favor. <strong>Juros (prazo)</strong>: custo bag − custo hoje. Cotação em dólar é convertida pelo dólar informado; custos sempre em reais. Sementes por hectare usam o sem/m da cotação (ou do catálogo) e o espaçamento configurado (soja {decimal.format(spacing.SOJA)} m, algodão {decimal.format(spacing.ALGODÃO)} m); no milho, a população por hectare. Algodão e milho são cotados por saco.
+        </p>
+      </details>
+      {showList ? (<>
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <span className="font-semibold text-slate-600">Colunas opcionais:</span>
         {optionalColumns.map((column) => (
@@ -559,6 +532,145 @@ function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd
         </table>
       </div>
       {editing ? <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={onAdd} type="button">+ Cotação</button> : null}
+      </>) : null}
+    </div>
+  );
+}
+
+type QuoteLens = "variedades" | "fornecedores" | "cotacoes";
+const quoteLenses: [QuoteLens, string][] = [["variedades", "Por variedade"], ["fornecedores", "Por fornecedor"], ["cotacoes", "Todas as cotações"]];
+const perHa = (value: number | null) => (value === null ? "—" : `${money.format(value)}/ha`);
+const pct = (value: number) => `${value > 0 ? "+" : ""}${decimal.format(value)}%`;
+
+// Qual variedade compensa mais e o comparativo entre variedades, por cultura: cada variedade com a
+// cotação que compensa mais, pelo custo hoje/ha, com barra proporcional e a diferença para a 1ª.
+function VarietyRanking({ isPlanned, items }: { isPlanned: (culture: string, variety: string) => boolean; items: VarietyComparison[] }) {
+  if (!items.length) return <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">Nenhuma cotação nos filtros. Em edição, use “Carregar sementes da planilha” ou “+ Cotação”.</p>;
+  const cultures = [...new Set(items.map((item) => item.culture))];
+  return (
+    <div className="space-y-4">
+      {cultures.map((culture) => {
+        const list = items.filter((item) => item.culture === culture);
+        const ranked = list.filter((item) => item.rank !== null);
+        const [first, second] = ranked;
+        const max = Math.max(...ranked.map((item) => item.best?.presentPerHa ?? 0), 1);
+        return (
+          <section className="space-y-2" key={culture}>
+            {first?.best ? (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">Compensa mais · {culture.toLowerCase()}</p>
+                <p className="mt-1 text-lg font-bold text-emerald-950">{first.variety} <span className="font-semibold">· {perHa(first.best.presentPerHa)} hoje</span></p>
+                <p className="mt-0.5 text-sm text-emerald-900">
+                  Com {first.best.supplier || "fornecedor sem nome"}{first.best.dueDate ? `, 1º vencimento em ${fmtDate(first.best.dueDate)}` : ""}.
+                  {second?.diffPct ? ` ${decimal.format(second.diffPct)}% abaixo da 2ª colocada (${second.variety}, ${perHa(second.best?.presentPerHa ?? null)}).` : ranked.length === 1 ? " É a única variedade com cotação completa nesta cultura." : ""}
+                </p>
+                <DueWarning days={daysPastDue(first.best.dueDate)} />
+              </div>
+            ) : null}
+            <div className="overflow-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[900px] text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                  <tr>
+                    <th className={th}>#</th>
+                    <th className={th}>Variedade</th>
+                    <th className={th}>Melhor cotação</th>
+                    <th className={`${th} w-[34%]`}>Custo hoje/ha</th>
+                    <th className="px-2 py-2 text-right font-semibold">Acima da 1ª</th>
+                    <th className={th}>Entre fornecedores</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {list.map((item) => {
+                    const value = item.best?.presentPerHa ?? null;
+                    const planned = isPlanned(item.culture, item.variety);
+                    return (
+                      <tr className={item.rank === 1 ? "bg-emerald-50/50" : undefined} key={item.key}>
+                        <td className={`${td} border-l-4 font-bold tabular-nums ${planned ? "border-l-emerald-500" : "border-l-amber-400"}`}>{item.rank ?? "—"}</td>
+                        <td className={`${td} font-medium`}>{item.variety}<PlanFlag planned={planned} /></td>
+                        <td className={td}>
+                          {item.best ? <span className="font-semibold">{item.best.supplier || "—"}</span> : <span className="text-slate-500">Sem cotação completa</span>}
+                          {item.best ? <span className="block text-[11px] text-slate-500">bag {fmtMoney(item.best.totalBag)}{item.best.dueDate ? ` · venc. ${fmtDate(item.best.dueDate)}` : ""}</span> : null}
+                          {item.best ? <DueWarning days={daysPastDue(item.best.dueDate)} /> : null}
+                        </td>
+                        <td className={td}>
+                          {value !== null ? (
+                            <div className="flex items-center gap-2">
+                              <span className="w-28 shrink-0 text-right font-semibold tabular-nums">{perHa(value)}</span>
+                              <span aria-hidden="true" className="h-2.5 flex-1">
+                                <span className={`block h-full rounded-r ${item.rank === 1 ? "bg-emerald-700" : "bg-emerald-400"}`} style={{ width: `${Math.max(2, (value / max) * 100)}%` }} title={`${item.variety}: ${perHa(value)}`} />
+                              </span>
+                            </div>
+                          ) : <span className="text-slate-500">{item.best?.missing || "Falta sem/m, preço ou vencimento"}</span>}
+                        </td>
+                        <td className={num}>{item.rank === 1 ? <span className="text-xs font-semibold text-emerald-800">compensa mais</span> : item.diffPerHa !== null && item.diffPct !== null ? <>{`+${money.format(item.diffPerHa)}/ha`}<span className="block text-[11px] text-slate-500">{pct(item.diffPct)}</span></> : "—"}</td>
+                        <td className={td}>
+                          {item.minPerHa !== null && item.maxPerHa !== null && item.minPerHa !== item.maxPerHa ? `${money.format(item.minPerHa)} a ${money.format(item.maxPerHa)}/ha` : item.minPerHa !== null ? perHa(item.minPerHa) : "—"}
+                          <span className="block text-[11px] text-slate-500">{item.suppliers} fornecedor{item.suppliers === 1 ? "" : "es"} · {item.quotes} cotaç{item.quotes === 1 ? "ão" : "ões"}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })}
+      <p className="text-xs text-slate-500">Ordem pelo custo hoje por hectare da cotação que compensa mais em cada variedade. A barra mostra esse custo; quanto menor, melhor.</p>
+    </div>
+  );
+}
+
+// Comparativo entre fornecedores: variedades nas linhas, fornecedores nas colunas, custo hoje/ha
+// de cada um e quanto fica acima da cotação que compensa mais na variedade.
+function SupplierMatrix({ comparison, isPlanned, items }: { comparison: SupplierComparison; isPlanned: (culture: string, variety: string) => boolean; items: VarietyComparison[] }) {
+  const { suppliers, cells } = comparison;
+  if (!items.length || !suppliers.length) return <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">Nenhuma cotação com fornecedor nos filtros.</p>;
+  const multi = new Set(items.map((item) => item.culture)).size > 1;
+  return (
+    <div className="space-y-2">
+      <div className="overflow-auto rounded-xl border border-slate-200">
+        <table className="text-sm">
+          <thead className="bg-slate-50 text-xs text-slate-600">
+            <tr>
+              <th className="sticky left-0 z-10 min-w-[220px] bg-slate-50 px-3 py-2 text-left font-semibold uppercase">Variedade</th>
+              {suppliers.map((supplier) => (
+                <th className="min-w-[150px] px-3 py-2 text-right align-bottom" key={supplier.key}>
+                  <span className="block font-semibold uppercase text-slate-800">{supplier.name}</span>
+                  <span className="block font-normal normal-case text-slate-500">melhor em {supplier.wins} de {supplier.varieties}{supplier.avgAbovePct ? ` · média ${pct(supplier.avgAbovePct)}` : ""}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {items.map((item) => {
+              const planned = isPlanned(item.culture, item.variety);
+              return (
+                <tr key={item.key}>
+                  <th className={`sticky left-0 z-10 border-l-4 bg-white px-3 py-2 text-left font-medium ${planned ? "border-l-emerald-500" : "border-l-amber-400"}`} scope="row">
+                    {item.variety}
+                    <span className="block text-[11px] font-normal text-slate-500">{multi ? `${item.culture.toLowerCase()} · ` : ""}{planned ? "planejada" : "sem planejamento"}</span>
+                  </th>
+                  {suppliers.map((supplier) => {
+                    const cell = cells[item.key]?.[supplier.key];
+                    if (!cell) return <td className="px-3 py-2 text-right text-slate-400" key={supplier.key}>não cotou</td>;
+                    const late = (daysPastDue(cell.quote.dueDate) ?? -1) > 0;
+                    return (
+                      <td className={`px-3 py-2 text-right tabular-nums ${cell.isBest ? "bg-emerald-50" : ""}`} key={supplier.key} title={`bag ${fmtMoney(cell.quote.totalBag)}${cell.quote.dueDate ? ` · venc. ${fmtDate(cell.quote.dueDate)}` : ""}`}>
+                        <span className={`block font-semibold ${cell.isBest ? "text-emerald-900" : ""}`}>{perHa(cell.quote.presentPerHa)}</span>
+                        <span className="block text-[11px] text-slate-500">bag {fmtMoney(cell.quote.totalBag)}</span>
+                        {cell.isBest ? <span className="mt-0.5 inline-block rounded bg-emerald-100 px-1 text-[10px] font-bold text-emerald-800">compensa mais</span> : cell.abovePct !== null ? <span className="block text-[11px] font-semibold text-slate-700">{pct(cell.abovePct)}</span> : <span className="block text-[11px] text-amber-700">{cell.quote.missing}</span>}
+                        {late ? <span className="block text-[10px] font-semibold text-rose-700">vencida</span> : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-slate-500">Custo hoje por hectare de cada fornecedor na variedade; o percentual mostra quanto fica acima da cotação que compensa mais. No cabeçalho, em quantas variedades o fornecedor é o melhor e a média acima do melhor.</p>
     </div>
   );
 }
