@@ -1,4 +1,299 @@
 // Arquivo gerado por `npm run build:server`. Não edite à mão.
+//#region lib/fert-sim.ts
+var simNutrients = [
+	"N",
+	"P",
+	"K",
+	"Ca",
+	"S",
+	"B"
+];
+var cycles = ["safra", "safrinha"];
+var clean$1 = (value, max = 80) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+var plain$1 = (value) => clean$1(value, 200).normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+var round = (value, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
+function num(value) {
+	if (value === null || value === void 0 || String(value).trim() === "") return 0;
+	const n = typeof value === "number" ? value : Number(String(value).replace(/\s/g, "").replace(",", "."));
+	return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6) / 1e6 : 0;
+}
+var fraction = (value) => {
+	const n = num(value);
+	return n > 1 ? n / 100 : n;
+};
+function guarantee(input) {
+	const raw = input && typeof input === "object" ? input : {};
+	const out = {};
+	for (const key of simNutrients) {
+		const value = num(raw[key] ?? raw[key.toUpperCase()]);
+		const n = value >= 1 ? value / 100 : value;
+		if (n > 0) out[key] = n;
+	}
+	return out;
+}
+var list = (value, max) => Array.isArray(value) ? value.slice(0, max) : [];
+var id = (value, fallback) => clean$1(value, 40) || fallback;
+function normalizeFertSim(input) {
+	const raw = input && typeof input === "object" ? input : {};
+	const products = list(raw.products, 200).map((entry, index) => {
+		const p = entry || {};
+		return {
+			id: id(p.id, `p${index + 1}`),
+			name: clean$1(p.name),
+			currency: p.currency === "USD" ? "USD" : "BRL",
+			price: num(p.price),
+			freight: num(p.freight),
+			guarantee: guarantee(p.guarantee)
+		};
+	}).filter((p) => p.name);
+	const composts = list(raw.composts, 40).map((entry, index) => {
+		const c = entry || {};
+		return {
+			id: id(c.id, `c${index + 1}`),
+			name: clean$1(c.name, 60),
+			items: list(c.items, 30).map((item, i) => {
+				const it = item || {};
+				return {
+					id: id(it.id, `i${i + 1}`),
+					material: clean$1(it.material),
+					price: num(it.price),
+					share: fraction(it.share),
+					guarantee: guarantee(it.guarantee)
+				};
+			}).filter((it) => it.material),
+			operational: num(c.operational),
+			biological: num(c.biological),
+			dose: num(c.dose)
+		};
+	}).filter((c) => c.name);
+	const programs = list(raw.programs, 40).map((entry, index) => {
+		const p = entry || {};
+		const lines = p.lines && typeof p.lines === "object" ? p.lines : {};
+		const extra = p.extra && typeof p.extra === "object" ? p.extra : {};
+		return {
+			id: id(p.id, `m${index + 1}`),
+			name: clean$1(p.name, 80),
+			note: clean$1(p.note, 200),
+			lines: Object.fromEntries(cycles.map((cycle) => [cycle, list(lines[cycle], 30).map((line, i) => {
+				const l = line || {};
+				return {
+					id: id(l.id, `${cycle}-${i + 1}`),
+					product: clean$1(l.product),
+					dose: num(l.dose)
+				};
+			}).filter((l) => l.product)])),
+			extra: {
+				safra: num(extra.safra),
+				safrinha: num(extra.safrinha)
+			}
+		};
+	}).filter((p) => p.name);
+	const sourcesRaw = raw.sources && typeof raw.sources === "object" ? raw.sources : {};
+	const sources = {};
+	for (const key of simNutrients) if (clean$1(sourcesRaw[key])) sources[key] = clean$1(sourcesRaw[key]);
+	const reference = clean$1(raw.reference, 40);
+	return {
+		dollar: num(raw.dollar) || 5,
+		products,
+		composts,
+		programs,
+		reference: programs.some((p) => p.id === reference) ? reference : programs[0]?.id || "",
+		sources
+	};
+}
+var productTon = (product, dollar) => round((product.currency === "USD" ? product.price * dollar : product.price) + product.freight);
+var zero = () => Object.fromEntries(simNutrients.map((key) => [key, 0]));
+var mainNutrients = [
+	"N",
+	"P",
+	"K"
+];
+function findProduct(sim, name) {
+	const key = plain$1(name);
+	return sim.products.find((p) => plain$1(p.name) === key);
+}
+function sourceCost(sim, nutrient, kg) {
+	if (kg <= 0) return 0;
+	const name = sim.sources[nutrient];
+	const product = name ? findProduct(sim, name) : void 0;
+	const g = product?.guarantee[nutrient] || 0;
+	if (!product || !g) return null;
+	return round(kg / g / 1e3 * productTon(product, sim.dollar));
+}
+function compostResult(sim, compost) {
+	const content = zero();
+	let materialsTon = 0;
+	let share = 0;
+	for (const item of compost.items) {
+		share += item.share;
+		materialsTon += item.share * item.price;
+		for (const key of simNutrients) content[key] += item.share * (item.guarantee[key] || 0);
+	}
+	const costTon = round(materialsTon + compost.operational + compost.biological);
+	const perHa = zero();
+	for (const key of simNutrients) {
+		content[key] = round(content[key], 6);
+		perHa[key] = round(compost.dose * content[key]);
+	}
+	const costHa = round(compost.dose / 1e3 * costTon);
+	const missingSources = [];
+	let mineral = 0;
+	for (const key of mainNutrients) {
+		const cost = sourceCost(sim, key, perHa[key]);
+		if (cost === null) missingSources.push(key);
+		else mineral += cost;
+	}
+	const mineralHa = missingSources.length ? null : round(mineral);
+	const points = perHa.N + perHa.P + perHa.K;
+	return {
+		compost,
+		share: round(share, 4),
+		materialsTon: round(materialsTon),
+		costTon,
+		content,
+		perHa,
+		costHa,
+		mineralHa,
+		savingHa: mineralHa === null ? null : round(mineralHa - costHa),
+		savingPct: mineralHa ? round((mineralHa - costHa) / mineralHa * 100, 1) : null,
+		costPerPoint: points ? round(costHa / points) : null,
+		missingSources,
+		rank: 0
+	};
+}
+function compareComposts(sim) {
+	const sorted = [...sim.composts.map((compost) => compostResult(sim, compost))].sort((a, b) => (b.savingPct ?? -Infinity) - (a.savingPct ?? -Infinity) || (a.costPerPoint ?? Infinity) - (b.costPerPoint ?? Infinity));
+	sorted.forEach((row, index) => row.rank = index + 1);
+	return sorted;
+}
+function resolveProduct(sim, name) {
+	if (plain$1(name).startsWith(plain$1("COMPOSTO: ").trim())) {
+		const key = plain$1(name.slice(name.indexOf(":") + 1));
+		const compost = sim.composts.find((c) => plain$1(c.name) === key);
+		if (!compost) return null;
+		const result = compostResult(sim, compost);
+		return {
+			name,
+			tonBRL: result.costTon,
+			guarantee: Object.fromEntries(simNutrients.map((k) => [k, result.content[k]]))
+		};
+	}
+	const product = findProduct(sim, name);
+	return product ? {
+		name: product.name,
+		tonBRL: productTon(product, sim.dollar),
+		guarantee: product.guarantee
+	} : null;
+}
+function cycleResult(sim, program, cycle) {
+	const nutrients = zero();
+	const missing = [];
+	let cost = program.extra[cycle] || 0;
+	const lines = program.lines[cycle].map((line) => {
+		const product = resolveProduct(sim, line.product);
+		const out = zero();
+		if (!product) missing.push(line.product);
+		for (const key of simNutrients) {
+			out[key] = round(line.dose * (product?.guarantee[key] || 0));
+			nutrients[key] += out[key];
+		}
+		const costHa = product ? round(line.dose / 1e3 * product.tonBRL) : 0;
+		cost += costHa;
+		return {
+			line,
+			found: Boolean(product),
+			tonBRL: product?.tonBRL || 0,
+			costHa,
+			nutrients: out
+		};
+	});
+	for (const key of simNutrients) nutrients[key] = round(nutrients[key]);
+	return {
+		lines,
+		extra: program.extra[cycle] || 0,
+		costHa: round(cost),
+		nutrients,
+		missing
+	};
+}
+function scopeResult(sim, program, scope) {
+	const parts = (scope === "sistema" ? cycles : [scope]).map((cycle) => cycleResult(sim, program, cycle));
+	const nutrients = zero();
+	for (const part of parts) for (const key of simNutrients) nutrients[key] = round(nutrients[key] + part.nutrients[key]);
+	return {
+		costHa: round(parts.reduce((sum, part) => sum + part.costHa, 0)),
+		nutrients,
+		missing: [...new Set(parts.flatMap((part) => part.missing))]
+	};
+}
+function comparePrograms(sim, scope) {
+	const reference = sim.programs.find((p) => p.id === sim.reference);
+	const ref = reference ? scopeResult(sim, reference, scope) : null;
+	const rows = sim.programs.map((program) => {
+		const result = scopeResult(sim, program, scope);
+		const deficit = {};
+		const surplus = {};
+		const uncovered = [];
+		let deficitCost = 0;
+		if (ref) for (const key of simNutrients) {
+			const diff = round(result.nutrients[key] - ref.nutrients[key]);
+			if (diff < -.5) {
+				deficit[key] = -diff;
+				const cost = sourceCost(sim, key, -diff);
+				if (cost === null) uncovered.push(key);
+				else deficitCost += cost;
+			} else if (diff > .5) surplus[key] = diff;
+		}
+		const points = result.nutrients.N + result.nutrients.P + result.nutrients.K;
+		return {
+			program,
+			costHa: result.costHa,
+			nutrients: result.nutrients,
+			deficit,
+			surplus,
+			deficitCost: round(deficitCost),
+			uncovered,
+			adjustedCost: round(result.costHa + deficitCost),
+			costPerPoint: points ? round(result.costHa / points) : null,
+			missing: result.missing,
+			isReference: program.id === reference?.id,
+			rank: 0,
+			vsReference: null,
+			vsReferencePct: null
+		};
+	});
+	const refRow = rows.find((row) => row.isReference);
+	for (const row of rows) if (refRow && refRow.costHa) {
+		row.vsReference = round(row.adjustedCost - refRow.costHa);
+		row.vsReferencePct = round(row.vsReference / refRow.costHa * 100, 1);
+	}
+	const sorted = [...rows].sort((a, b) => a.adjustedCost - b.adjustedCost || a.program.name.localeCompare(b.program.name, "pt-BR"));
+	sorted.forEach((row, index) => row.rank = index + 1);
+	return sorted;
+}
+function diffFertSim(before, after) {
+	if (!after) return [];
+	if (!before) return [`Simulação de custo criada com ${after.products.length} produto(s), ${after.composts.length} composto(s) e ${after.programs.length} manejo(s)`];
+	const lines = [];
+	if (before.dollar !== after.dollar) lines.push(`Simulação: dólar ${before.dollar} → ${after.dollar}`);
+	const section = (label, a, b) => {
+		const old = new Map(a.map((item) => [plain$1(item.name), item]));
+		const now = new Map(b.map((item) => [plain$1(item.name), item]));
+		for (const [key, item] of now) {
+			const prev = old.get(key);
+			if (!prev) lines.push(`Simulação: ${label} incluído: ${item.name}`);
+			else if (JSON.stringify(prev) !== JSON.stringify(item)) lines.push(`Simulação: ${label} alterado: ${item.name}`);
+		}
+		for (const [key, item] of old) if (!now.has(key)) lines.push(`Simulação: ${label} excluído: ${item.name}`);
+	};
+	section("produto", before.products, after.products);
+	section("composto", before.composts, after.composts);
+	section("manejo", before.programs, after.programs);
+	if (before.reference !== after.reference) lines.push("Simulação: manejo de referência alterado");
+	if (JSON.stringify(before.sources) !== JSON.stringify(after.sources)) lines.push("Simulação: fontes minerais alteradas");
+	return lines;
+}
+//#endregion
 //#region lib/planning-sheets.ts
 var planningModules = [
 	"preparo",
@@ -136,13 +431,15 @@ function normalizePlotPlan(module, input) {
 		}
 		if (Object.keys(out).length) nutrients[name] = out;
 	}
-	return {
+	const plan = {
 		module,
 		season: clean(raw.season, 20) || "2026/2027",
 		items,
 		values,
 		nutrients
 	};
+	if (module === "adubacao" && raw.simulation && typeof raw.simulation === "object") plan.simulation = normalizeFertSim(raw.simulation);
+	return plan;
 }
 function calda(value) {
 	if (typeof value === "number") return [value, value];
@@ -394,6 +691,7 @@ function diffPlanningDoc(before, after) {
 	if (valueLines.length > 60) lines.push(`… e mais ${valueLines.length - 60} talhão(ões) alterados`);
 	const materials = [...new Set([...Object.keys(before.nutrients), ...Object.keys(after.nutrients)])];
 	for (const material of materials) if (nutrientList(before.nutrients[material]) !== nutrientList(after.nutrients[material])) lines.push(`Garantias alteradas: ${material}`);
+	lines.push(...diffFertSim(before.simulation, after.simulation));
 	return lines.length ? lines : ["Sem mudanças de conteúdo"];
 }
 var materialKey = (value) => plain(value);
@@ -510,8 +808,19 @@ function purchaseLines(rows, season) {
 	}
 	return out;
 }
+function plotCulture(system, cycle) {
+	const parts = String(system || "").split("+").map((part) => clean(part).toLocaleUpperCase("pt-BR")).filter(Boolean);
+	if (plain(cycle) === "SAFRINHA") return parts.length > 1 ? parts.slice(1).join(" + ") : "";
+	return parts[0] || "";
+}
+function systemCultures(plots) {
+	return [...new Set(plots.flatMap((plot) => [plotCulture(plot.system, "Safra"), plotCulture(plot.system, "Safrinha")]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
 function buildBalance(input) {
 	const { control } = input;
+	const cycleFilter = plain(input.cycle || "");
+	const cultureFilter = plain(input.culture || "");
+	const itemCycle = (item) => plain(item.group) === "SAFRINHA" ? "Safrinha" : "Safra";
 	const canonical = /* @__PURE__ */ new Map();
 	const kinds = /* @__PURE__ */ new Map();
 	for (const plan of [input.corretivos, input.adubacao]) for (const item of plan?.items || []) {
@@ -566,6 +875,9 @@ function buildBalance(input) {
 			for (const item of plan.items) {
 				const dose = values[item.id];
 				if (!dose) continue;
+				const cycle = itemCycle(item);
+				if (cycleFilter && plain(cycle) !== cycleFilter) continue;
+				if (cultureFilter && plain(plotCulture(plot.system, cycle)) !== cultureFilter) continue;
 				const row = at(nucleusKey(plot.nucleus), resolve(item.material || item.label));
 				const kg = dose * plot.area;
 				row.planned += kg;
@@ -574,8 +886,10 @@ function buildBalance(input) {
 			}
 		}
 	}
-	for (const stock of control.stock) at(stock.nucleus, resolve(stock.material)).stock += stock.quantity;
+	const inCycle = (cycle) => !cycleFilter || plain(cycle || "Safra") === cycleFilter;
+	for (const stock of control.stock) if (inCycle(stock.cycle)) at(stock.nucleus, resolve(stock.material)).stock += stock.quantity;
 	for (const move of control.movements) {
+		if (!inCycle(move.cycle)) continue;
 		const key = resolve(move.material);
 		if (move.from) at(move.from, key).moveOut += move.quantity;
 		if (move.to) at(move.to, key).moveIn += move.quantity;
@@ -670,4 +984,4 @@ function diffControl(before, after) {
 	return lines.length ? lines : ["Sem mudanças de conteúdo"];
 }
 //#endregion
-export { PlanningDocValidationError, activeKey, buildBalance, caldaText, catalogExportRows, cultures, diffPlanningDoc, findAerial, groupByActive, isPlanningModule, itemTotal, materialKey, moduleInfo, normalizeCatalog, normalizeControl, normalizePlanningDoc, normalizePlotPlan, normalizeProduct, nutrientKeys, nutrientsPerHa, planExportRows, planRows, planningModules, plotKey, plotModules, purchaseKey, purchaseLines, purchaseStatus, summarizePlan };
+export { PlanningDocValidationError, activeKey, buildBalance, caldaText, catalogExportRows, compareComposts, comparePrograms, cultures, diffPlanningDoc, findAerial, groupByActive, isPlanningModule, itemTotal, materialKey, moduleInfo, normalizeCatalog, normalizeControl, normalizePlanningDoc, normalizePlotPlan, normalizeProduct, nutrientKeys, nutrientsPerHa, planExportRows, planRows, planningModules, plotCulture, plotKey, plotModules, purchaseKey, purchaseLines, purchaseStatus, summarizePlan, systemCultures };

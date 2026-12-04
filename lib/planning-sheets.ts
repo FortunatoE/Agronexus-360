@@ -6,6 +6,9 @@
 // As três primeiras são uma grade talhão × item ligada à base de Talhões e
 // variedades pelo código do talhão. Usado pela tela e pelo servidor.
 
+import { diffFertSim, normalizeFertSim, type FertSim } from "./fert-sim";
+export { compareComposts, comparePrograms } from "./fert-sim";
+
 export type PlotModule = "preparo" | "corretivos" | "adubacao";
 export type PlanningModule = PlotModule | "aereos" | "controle";
 export const planningModules: PlanningModule[] = ["preparo", "corretivos", "adubacao", "aereos", "controle"];
@@ -34,6 +37,8 @@ export type PlotPlan = {
   values: Record<string, Record<string, number>>;
   // garantias por material (fração: 0,45 = 45%), só na adubação
   nutrients: Record<string, Nutrients>;
+  // simulação de custo (preços, compostos e manejos), só na adubação
+  simulation?: FertSim;
 };
 
 export const cultures = ["SOJA", "MILHO", "ALGODÃO", "ARROZ"] as const;
@@ -143,7 +148,9 @@ export function normalizePlotPlan(module: PlotModule, input: unknown): PlotPlan 
       if (Object.keys(out).length) nutrients[name] = out;
     }
   }
-  return { module, season: clean(raw.season, 20) || "2026/2027", items, values, nutrients };
+  const plan: PlotPlan = { module, season: clean(raw.season, 20) || "2026/2027", items, values, nutrients };
+  if (module === "adubacao" && raw.simulation && typeof raw.simulation === "object") plan.simulation = normalizeFertSim(raw.simulation);
+  return plan;
 }
 
 function calda(value: unknown): [number | null, number | null] {
@@ -403,6 +410,7 @@ export function diffPlanningDoc(before: PlanningDoc | null, after: PlanningDoc):
   if (valueLines.length > 60) lines.push(`… e mais ${valueLines.length - 60} talhão(ões) alterados`);
   const materials = [...new Set([...Object.keys(before.nutrients), ...Object.keys(after.nutrients)])];
   for (const material of materials) if (nutrientList(before.nutrients[material]) !== nutrientList(after.nutrients[material])) lines.push(`Garantias alteradas: ${material}`);
+  lines.push(...diffFertSim(before.simulation, after.simulation));
   return lines.length ? lines : ["Sem mudanças de conteúdo"];
 }
 
@@ -526,10 +534,25 @@ export type BalanceRow = {
   coverage: number | null;
 };
 
+// Cultura do talhão em cada ciclo, pelo sistema: "SOJA + ALGODÃO" → safra SOJA, safrinha ALGODÃO.
+export function plotCulture(system: string, cycle: string) {
+  const parts = String(system || "").split("+").map((part) => clean(part).toLocaleUpperCase("pt-BR")).filter(Boolean);
+  if (plain(cycle) === "SAFRINHA") return parts.length > 1 ? parts.slice(1).join(" + ") : "";
+  return parts[0] || "";
+}
+export function systemCultures(plots: BasePlotLike[]) {
+  return [...new Set(plots.flatMap((plot) => [plotCulture(plot.system, "Safra"), plotCulture(plot.system, "Safrinha")]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
+
 // Balanço por núcleo × material: planejado (dose × área da base) contra passagem,
 // movimentações e pedidos SAP. Materiais com outro nome passam pelo de-para.
-export function buildBalance(input: { corretivos?: PlotPlan | null; adubacao?: PlotPlan | null; plots: BasePlotLike[]; control: ControlDoc; purchases: PurchaseLine[]; centers: Record<string, string> }) {
+// Filtros: ciclo (planejado, passagem e movimentações; pedidos SAP não têm ciclo) e cultura
+// (só o planejado — corretivos contam como safra; passagem, movimentações e pedidos são do núcleo).
+export function buildBalance(input: { corretivos?: PlotPlan | null; adubacao?: PlotPlan | null; plots: BasePlotLike[]; control: ControlDoc; purchases: PurchaseLine[]; centers: Record<string, string>; cycle?: string; culture?: string }) {
   const { control } = input;
+  const cycleFilter = plain(input.cycle || "");
+  const cultureFilter = plain(input.culture || "");
+  const itemCycle = (item: PlanItem) => (plain(item.group) === "SAFRINHA" ? "Safrinha" : "Safra");
   const canonical = new Map<string, string>();
   const kinds = new Map<string, BalanceRow["kind"]>();
   for (const plan of [input.corretivos, input.adubacao]) {
@@ -566,6 +589,9 @@ export function buildBalance(input: { corretivos?: PlotPlan | null; adubacao?: P
       for (const item of plan.items) {
         const dose = values[item.id];
         if (!dose) continue;
+        const cycle = itemCycle(item);
+        if (cycleFilter && plain(cycle) !== cycleFilter) continue;
+        if (cultureFilter && plain(plotCulture(plot.system, cycle)) !== cultureFilter) continue;
         const row = at(nucleusKey(plot.nucleus), resolve(item.material || item.label));
         const kg = dose * plot.area;
         row.planned += kg;
@@ -574,8 +600,10 @@ export function buildBalance(input: { corretivos?: PlotPlan | null; adubacao?: P
       }
     }
   }
-  for (const stock of control.stock) at(stock.nucleus, resolve(stock.material)).stock += stock.quantity;
+  const inCycle = (cycle: string) => !cycleFilter || plain(cycle || "Safra") === cycleFilter;
+  for (const stock of control.stock) if (inCycle(stock.cycle)) at(stock.nucleus, resolve(stock.material)).stock += stock.quantity;
   for (const move of control.movements) {
+    if (!inCycle(move.cycle)) continue;
     const key = resolve(move.material);
     if (move.from) at(move.from, key).moveOut += move.quantity;
     if (move.to) at(move.to, key).moveIn += move.quantity;

@@ -1326,13 +1326,13 @@ const nav = [
   ["Calendarização", CalendarDays],
   ["Acompanhamento", ClipboardCheck],
   ["Execução", PackageSearch],
+  ["Controle de adubos e corretivos", Warehouse],
   ["Planejamento de manejo", Layers],
   ["Talhões e variedades", LandPlot],
   ["Preparo de solo", Tractor],
   ["Corretivos de solo", FlaskConical],
   ["Adubação", Sprout],
   ["Produtos aéreos", Plane],
-  ["Controle de adubos e corretivos", Warehouse],
   ["Importações", FileUp],
   ["Logística", Truck],
   ["Transferências", ArrowLeftRight],
@@ -1345,8 +1345,9 @@ const nav = [
 // Seção de cada tela no menu lateral.
 // Telas de planilhas de planejamento (preparo, corretivos, adubação, aéreos), em teste.
 const planningDocViews: Record<string, PlotModule | "aereos" | "controle"> = { "Preparo de solo": "preparo", "Corretivos de solo": "corretivos", "Adubação": "adubacao", "Produtos aéreos": "aereos", "Controle de adubos e corretivos": "controle" };
-const planningViews = new Set<string>(["Planejamento de manejo", "Talhões e variedades", ...Object.keys(planningDocViews)]);
-const analysisViews = new Set<string>(["Visão geral", "Calendarização", "Acompanhamento", "Execução"]);
+// Controle de adubos e corretivos usa os documentos de planejamento, mas fica em Análise no menu.
+const analysisViews = new Set<string>(["Visão geral", "Calendarização", "Acompanhamento", "Execução", "Controle de adubos e corretivos"]);
+const planningViews = new Set<string>(["Planejamento de manejo", "Talhões e variedades", ...Object.keys(planningDocViews)].filter((label) => !analysisViews.has(label)));
 function navSection(label: string) {
   return analysisViews.has(label) ? "ANÁLISE" : planningViews.has(label) ? "PLANEJAMENTO" : "GESTÃO";
 }

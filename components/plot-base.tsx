@@ -5,7 +5,7 @@ import { useUnsavedEdits } from "@/lib/unsaved-edits";
 import { PlanningLog } from "@/components/planning-log";
 import { SeedPlanView } from "@/components/seed-plan";
 import { cultureSheet, formatCell, seedBESheet, varietySheet, type SummarySheet } from "@/lib/plot-summary";
-import { canShareFiles, exportExcel, exportImage, exportPdf, shareImage } from "@/lib/summary-export";
+import { ExportBar } from "@/components/export-bar";
 import { analyzeQuotes, closingMetrics, closingSummary, leftoverEstimate, normalizeOwnSeed, normalizePackaging, normalizeSpacing, seedDistribution } from "@/lib/seed-plan";
 import {
   commonValue,
@@ -488,8 +488,6 @@ const summaryViews: [SummaryView, string][] = [["soja", "Soja"], ["safrinha", "S
 // Resumo: escolhe uma ou mais visões e baixa em Excel, PDF ou imagem (para repassar no WhatsApp).
 function SummaryPanel({ plots, safrinhaCrop, season, setSafrinhaCrop }: { plots: BasePlot[]; safrinhaCrop: string; season: string; setSafrinhaCrop: (crop: string) => void }) {
   const [views, setViews] = useState<SummaryView[]>(["soja", "safrinha", "cultura"]);
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
   const crops = useMemo(() => [...new Set(plots.map(safrinhaCropOf))].filter(Boolean).sort(), [plots]);
   const sheets = useMemo(() => {
     const safrinhaPlots = safrinhaCrop ? plots.filter((plot) => safrinhaCropOf(plot) === safrinhaCrop) : plots;
@@ -503,13 +501,6 @@ function SummaryPanel({ plots, safrinhaCrop, season, setSafrinhaCrop }: { plots:
   }, [plots, safrinhaCrop, season, views]);
   const title = `Resumo talhões e variedades · ${season}`;
   const toggle = (key: SummaryView) => setViews((list) => (list.includes(key) ? list.filter((item) => item !== key) : [...list, key]));
-  const run = async (label: string, action: () => Promise<void>) => {
-    setBusy(label);
-    setError("");
-    try { await action(); } catch (failure) { if ((failure as Error)?.name !== "AbortError") setError((failure as Error)?.message || "Não foi possível exportar."); } finally { setBusy(""); }
-  };
-  const share = canShareFiles();
-  const exportButton = "min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50";
   return (
     <div className="space-y-4">
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -532,12 +523,7 @@ function SummaryPanel({ plots, safrinhaCrop, season, setSafrinhaCrop }: { plots:
           ) : null}
         </fieldset>
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-          <span className="text-xs font-semibold uppercase text-slate-500">Baixar as visões marcadas</span>
-          {share ? <button className="min-h-9 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50" disabled={!sheets.length || Boolean(busy)} onClick={() => run("share", () => shareImage(title, sheets))} type="button">{busy === "share" ? "Gerando…" : "Compartilhar (WhatsApp)"}</button> : null}
-          <button className={exportButton} disabled={!sheets.length || Boolean(busy)} onClick={() => run("png", () => exportImage(title, sheets))} type="button">{busy === "png" ? "Gerando…" : "Imagem"}</button>
-          <button className={exportButton} disabled={!sheets.length || Boolean(busy)} onClick={() => run("pdf", () => exportPdf(title, sheets))} type="button">{busy === "pdf" ? "Gerando…" : "PDF"}</button>
-          <button className={exportButton} disabled={!sheets.length || Boolean(busy)} onClick={() => run("xlsx", () => exportExcel(title, sheets))} type="button">{busy === "xlsx" ? "Gerando…" : "Excel"}</button>
-          {error ? <span className="text-sm text-rose-700" role="alert">{error}</span> : null}
+          <ExportBar label="Baixar as visões marcadas" sheets={sheets} title={title} />
         </div>
       </div>
       {sheets.length ? sheets.map((sheet) => <SheetTable key={sheet.title} sheet={sheet} />) : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">Marque ao menos uma visão para ver e baixar.</p>}

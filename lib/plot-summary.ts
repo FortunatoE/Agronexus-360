@@ -2,7 +2,7 @@
 // tanto na tela quanto nas exportações (Excel, PDF e imagem para WhatsApp).
 import { summarize, type BasePlot } from "./plot-base";
 
-export type SummaryKind = "text" | "ha" | "pct" | "int";
+export type SummaryKind = "text" | "ha" | "pct" | "int" | "num";
 export type SummarySheet = {
   title: string;
   note?: string;
@@ -73,5 +73,6 @@ export function formatCell(value: string | number, kind: SummaryKind) {
   if (typeof value === "string") return value;
   if (kind === "pct") return `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
   if (kind === "ha") return value ? value.toLocaleString("pt-BR", { maximumFractionDigits: 0 }) : "—";
+  if (kind === "num") return value ? value.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) : "—";
   return value.toLocaleString("pt-BR");
 }

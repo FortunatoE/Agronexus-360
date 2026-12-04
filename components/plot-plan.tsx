@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useUnsavedEdits } from "@/lib/unsaved-edits";
 import { PlanningLog } from "@/components/planning-log";
+import { ExportBar } from "@/components/export-bar";
+import { groupSheet, operationSheets, plotsSheet } from "@/lib/plan-share";
+import { FertSimView } from "@/components/fert-sim";
 import type { BasePlot, StoredPlotBase } from "@/lib/plot-base";
 import {
   itemTotal,
@@ -23,10 +26,12 @@ import {
 // Grade talhão × item (preparo de solo, corretivos, adubação) ligada à base de
 // Talhões e variedades: todo talhão da base aparece; divisões novas começam vazias.
 type Version = { revision: number; size: number; updatedBy: string; updatedAt: string };
-type Tab = "talhoes" | "resumo" | "itens";
+type Tab = "talhoes" | "resumo" | "itens" | "simulacao";
 
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
+// Volume com unidade: abaixo de 1 t mostra em kg.
+const mass = (kg: number) => (Math.abs(kg) >= 1000 ? `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 }).format(kg / 1000)} t` : `${whole.format(kg)} kg`);
 const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 const groupTone: Record<string, string> = { Safra: "bg-emerald-100 text-emerald-950", Safrinha: "bg-amber-100 text-amber-950", "": "bg-slate-100 text-slate-700" };
 const select = "rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal";
@@ -106,6 +111,59 @@ async function exportPlan(plan: PlotPlan, rows: PlanRow[]) {
   XLSX.writeFile(book, `${info.title.toLowerCase().replace(/\s+/g, "-")}-${plan.season.replace("/", "-")}.xlsx`);
 }
 
+type ShareView = "talhoes" | "operacoes" | "fazendas" | "nucleos";
+const shareViews: [ShareView, string][] = [["talhoes", "Por talhão"], ["operacoes", "Uma tabela por operação"], ["fazendas", "Resumo por fazenda"], ["nucleos", "Resumo por núcleo"]];
+
+// Exporta as operações (com os filtros da aba Talhões) em imagem, PDF ou Excel para repassar no WhatsApp.
+function PlanShare({ filters, items, onFullExcel, plan, rows, title }: { filters: string; items: PlanItem[]; onFullExcel: () => void; plan: PlotPlan; rows: PlanRow[]; title: string }) {
+  const [views, setViews] = useState<ShareView[]>(["operacoes"]);
+  const usedItems = useMemo(() => items.filter((item) => rows.some((row) => row.values[item.id])), [items, rows]);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const chosen = useMemo(() => usedItems.filter((item) => !skipped.includes(item.id)), [usedItems, skipped]);
+  const sheets = useMemo(() => [
+    ...(views.includes("talhoes") ? [plotsSheet(plan, rows, chosen)] : []),
+    ...(views.includes("operacoes") ? operationSheets(plan, rows, chosen) : []),
+    ...(views.includes("fazendas") ? [groupSheet(plan, rows, chosen, "farm")] : []),
+    ...(views.includes("nucleos") ? [groupSheet(plan, rows, chosen, "nucleus")] : []),
+  ].filter((sheet) => sheet.rows.length), [chosen, plan, rows, views]);
+  const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
+  const chip = (on: boolean) => `flex min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-sm font-semibold ${on ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-300 text-slate-600"}`;
+  const fullTitle = filters ? `${title} · ${filters}` : title;
+  return (
+    <section className="space-y-3 rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm" aria-label="Exportar operações">
+      <div>
+        <h3 className="text-sm font-bold text-emerald-950">Exportar operações</h3>
+        <p className="text-xs text-slate-500">Usa os filtros da aba Talhões{filters ? ` (${filters})` : " (todos os talhões)"}: {rows.length} talhão(ões). Só entram talhões e operações com valor.</p>
+      </div>
+      <fieldset className="flex flex-wrap gap-2">
+        <legend className="mb-1 text-xs font-semibold uppercase text-slate-500">Visões (uma ou mais)</legend>
+        {shareViews.map(([key, label]) => (
+          <label className={chip(views.includes(key))} key={key}>
+            <input checked={views.includes(key)} className="accent-emerald-700" onChange={() => setViews(toggle(views, key))} type="checkbox" />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      {usedItems.length > 1 ? (
+        <fieldset className="flex flex-wrap gap-2">
+          <legend className="mb-1 text-xs font-semibold uppercase text-slate-500">{moduleInfo[plan.module].mode === "area" ? "Operações" : "Produtos"} ({chosen.length} de {usedItems.length})</legend>
+          {usedItems.map((item) => (
+            <label className={chip(!skipped.includes(item.id))} key={item.id}>
+              <input checked={!skipped.includes(item.id)} className="accent-emerald-700" onChange={() => setSkipped(toggle(skipped, item.id))} type="checkbox" />
+              {item.group ? `${item.group} · ` : ""}{item.label}
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      {!usedItems.length ? <p className="rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-500">Nenhuma operação lançada nos talhões filtrados.</p> : null}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+        <ExportBar label={`Baixar ${sheets.length} tabela(s)`} sheets={sheets} title={fullTitle} />
+        <button className="min-h-9 text-sm font-semibold text-slate-600 underline" onClick={onFullExcel} type="button">Planilha completa (Excel)</button>
+      </div>
+    </section>
+  );
+}
+
 export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin: boolean }) {
   const info = moduleInfo[module];
   const [doc, setDoc] = useState<StoredDoc<PlotPlan> | null | undefined>(undefined);
@@ -128,6 +186,7 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
   const [showNutrients, setShowNutrients] = useState(true);
   const [summaryBy, setSummaryBy] = useState<"nucleus" | "farm">("farm");
   const [expanded, setExpanded] = useState(false);
+  const [showShare, setShowShare] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -293,7 +352,7 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
             {doc ? <p className="mt-1 text-xs text-slate-500">Safra {doc.season} · versão {doc.revision} · {doc.updatedBy}{doc.updatedAt ? ` em ${dateTime.format(new Date(doc.updatedAt))}` : ""}</p> : null}
           </div>
           <div className="flex flex-wrap gap-2">
-            {current ? <button className={button} onClick={() => void exportPlan(current, rows)} type="button">Exportar Excel</button> : null}
+            {current ? <button aria-expanded={showShare} className={button} onClick={() => setShowShare(!showShare)} type="button">{showShare ? "Fechar exportar" : "Exportar / WhatsApp"}</button> : null}
             {doc ? <button aria-expanded={Boolean(versions)} className={button} onClick={() => void toggleVersions()} type="button">{versions ? "Ocultar versões" : "Versões"}</button> : null}
             <button aria-expanded={showLog} className={button} onClick={() => setShowLog(!showLog)} type="button">Histórico de alterações</button>
             {isAdmin && doc && !draft ? <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white" onClick={() => { setDraft(structuredClone(doc)); setNotice(""); }} type="button">Editar</button> : null}
@@ -325,6 +384,16 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
         ) : null}
         {plots && !plots.length ? <p className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">A base de Talhões e variedades não está disponível; os talhões não podem ser listados.</p> : null}
       </section>
+      {showShare && current ? (
+        <PlanShare
+          filters={[nucleus && `núcleo ${nucleus}`, farm && `fazenda ${farm}`, system && `sistema ${system}`, group && `ciclo ${group}`, search && `busca "${search}"`].filter(Boolean).join(" · ")}
+          items={items}
+          onFullExcel={() => void exportPlan(current, rows)}
+          plan={current}
+          rows={visible}
+          title={`${info.title} · safra ${current.season}`}
+        />
+      ) : null}
       {showLog ? <PlanningLog initialSource="planejamento" onClose={() => setShowLog(false)} /> : null}
 
       {doc === null ? <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">{info.title}: a planilha ainda não foi carregada.</section> : null}
@@ -332,7 +401,7 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
       {current ? (
         <>
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Visão">
-            {([["talhoes", `Talhões (${baseRows.length})`], ["resumo", "Resumo"], ["itens", `${info.mode === "area" ? "Atividades" : "Produtos"} (${current.items.length})`]] as [Tab, string][]).map(([key, label]) => (
+            {([["talhoes", `Talhões (${baseRows.length})`], ["resumo", "Resumo"], ["itens", `${info.mode === "area" ? "Atividades" : "Produtos"} (${current.items.length})`], ...(module === "adubacao" ? [["simulacao", "Simulação de custo"]] : [])] as [Tab, string][]).map(([key, label]) => (
               <button aria-selected={tab === key} className={`rounded-xl px-4 py-2 text-sm font-bold ${tab === key ? "bg-emerald-800 text-white" : "border border-slate-300 bg-white text-slate-700"}`} key={key} onClick={() => setTab(key)} role="tab" type="button">{label}</button>
             ))}
           </div>
@@ -411,7 +480,7 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
                             {info.mode === "area" ? (
                               <>{whole.format(total.amount)}<span className="block font-normal text-slate-500">{visibleArea ? `${whole.format((total.amount / visibleArea) * 100)}%` : ""}</span></>
                             ) : (
-                              <>{decimal.format(total.amount / 1000)} t<span className="block font-normal text-slate-500">{whole.format(total.area)} ha</span></>
+                              <>{mass(total.amount)}<span className="block font-normal text-slate-500">{whole.format(total.area)} ha</span></>
                             )}
                           </td>
                         );
@@ -424,12 +493,16 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
             </section>
           ) : null}
 
+          {tab === "simulacao" && module === "adubacao" ? (
+            <FertSimView editing={Boolean(draft)} onChange={(simulation) => { if (draft) setDraft({ ...draft, simulation }); }} season={current.season} simulation={current.simulation} />
+          ) : null}
+
           {tab === "resumo" ? (
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex flex-wrap items-end gap-2">
                 <label className="grid gap-1 text-xs font-semibold">Agrupar por<select className={select} onChange={(event) => setSummaryBy(event.target.value as "nucleus" | "farm")} value={summaryBy}><option value="farm">Fazenda</option><option value="nucleus">Núcleo</option></select></label>
                 {info.groups.length ? <label className="grid gap-1 text-xs font-semibold">Ciclo<select className={select} onChange={(event) => setGroup(event.target.value)} value={group}><option value="">Todos</option>{info.groups.map((item) => <option key={item}>{item}</option>)}</select></label> : null}
-                <span className="pb-2 text-xs text-slate-500">{info.mode === "area" ? "Hectares de cada atividade e % da área do grupo." : "Volume de cada produto (toneladas) e área com dose."}</span>
+                <span className="pb-2 text-xs text-slate-500">{info.mode === "area" ? "Hectares de cada atividade e % da área do grupo." : "Volume de cada produto (em t, ou kg quando menor que 1 t) e área com dose."}</span>
               </div>
               <div className="mt-3 overflow-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-sm">
@@ -437,7 +510,7 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
                     <tr>
                       <th className="sticky left-0 bg-slate-100 px-2 py-2">{summaryBy === "farm" ? "Fazenda" : "Núcleo"}</th>
                       <th className="px-2 py-2 text-right">Área (ha)</th>
-                      {items.map((item) => <th className={`border-l border-white px-2 py-2 text-right normal-case ${groupTone[item.group] || ""}`} key={item.id}>{item.label}<span className="block text-[10px] font-normal">{info.mode === "area" ? "ha" : "t"}</span></th>)}
+                      {items.map((item) => <th className={`border-l border-white px-2 py-2 text-right normal-case ${groupTone[item.group] || ""}`} key={item.id}>{item.label}<span className="block text-[10px] font-normal">{info.mode === "area" ? "ha" : "volume (kg ou t)"}</span></th>)}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -452,7 +525,7 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
                               {!total?.amount ? <span className="text-slate-300">—</span> : info.mode === "area" ? (
                                 <>{whole.format(total.amount)}<span className="block text-[11px] font-normal text-slate-500">{line.area ? `${whole.format((total.amount / line.area) * 100)}%` : ""}</span></>
                               ) : (
-                                <>{decimal.format(total.amount / 1000)}<span className="block text-[11px] font-normal text-slate-500">{whole.format(total.area)} ha</span></>
+                                <>{mass(total.amount)}<span className="block text-[11px] font-normal text-slate-500">{whole.format(total.area)} ha</span></>
                               )}
                             </td>
                           );

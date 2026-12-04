@@ -6,6 +6,7 @@ import { PlanningLog } from "@/components/planning-log";
 import type { StoredPlotBase } from "@/lib/plot-base";
 import {
   buildBalance,
+  systemCultures,
   materialKey,
   purchaseKey,
   purchaseStatus,
@@ -80,6 +81,8 @@ export function InputControlView({ isAdmin }: { isAdmin: boolean }) {
   const [nucleus, setNucleus] = useState("");
   const [material, setMaterial] = useState("");
   const [kind, setKind] = useState("");
+  const [cycle, setCycle] = useState("");
+  const [culture, setCulture] = useState("");
   const [onlyGap, setOnlyGap] = useState(false);
   const [byNucleus, setByNucleus] = useState(false);
   const [search, setSearch] = useState("");
@@ -110,8 +113,9 @@ export function InputControlView({ isAdmin }: { isAdmin: boolean }) {
 
   const current = draft || doc;
   const result = useMemo(() => (current && plans && purchases
-    ? buildBalance({ corretivos: plans.corretivos, adubacao: plans.adubacao, plots: base?.plots || [], control: current, purchases: purchases.rows, centers: purchases.centers })
-    : null), [current, plans, purchases, base]);
+    ? buildBalance({ corretivos: plans.corretivos, adubacao: plans.adubacao, plots: base?.plots || [], control: current, purchases: purchases.rows, centers: purchases.centers, cycle, culture })
+    : null), [current, plans, purchases, base, cycle, culture]);
+  const cultures = useMemo(() => systemCultures(base?.plots || []), [base]);
   const centers = useMemo(() => ({ ...(purchases?.centers || {}), ...(current?.centers || {}) }), [purchases, current]);
   const nucleusOf = (center: string) => centers[center] || "";
   const resolved = (name: string) => current?.materials[materialKey(name)] || name;
@@ -279,6 +283,8 @@ export function InputControlView({ isAdmin }: { isAdmin: boolean }) {
               <label className="grid gap-1 text-xs font-semibold">Material<select className={select} onChange={(event) => setMaterial(event.target.value)} value={material}><option value="">Todos</option>{materialsInRows.map((item) => <option key={item}>{item}</option>)}</select></label>
               {tab === "balanco" ? (
                 <>
+                  <label className="grid gap-1 text-xs font-semibold">Ciclo<select className={select} onChange={(event) => setCycle(event.target.value)} value={cycle}><option value="">Todos</option><option>Safra</option><option>Safrinha</option></select></label>
+                  <label className="grid gap-1 text-xs font-semibold">Cultura<select className={select} onChange={(event) => setCulture(event.target.value)} value={culture}><option value="">Todas</option>{cultures.map((item) => <option key={item}>{item}</option>)}</select></label>
                   <label className="grid gap-1 text-xs font-semibold">Tipo<select className={select} onChange={(event) => setKind(event.target.value)} value={kind}><option value="">Todos</option><option>Corretivos</option><option>Adubação</option><option>Sem planejamento</option></select></label>
                   <label className="flex items-center gap-1.5 pb-2 text-sm"><input checked={onlyGap} onChange={(event) => setOnlyGap(event.target.checked)} type="checkbox" />Só com falta</label>
                   <label className="flex items-center gap-1.5 pb-2 text-sm"><input checked={byNucleus} onChange={(event) => setByNucleus(event.target.checked)} type="checkbox" />Agrupar por núcleo</label>
@@ -289,6 +295,13 @@ export function InputControlView({ isAdmin }: { isAdmin: boolean }) {
               </label>
               {result && (result.skipped.beforeCutoff || result.skipped.excluded) ? <span className="pb-2 text-xs text-slate-500">Fora do balanço: {result.skipped.beforeCutoff} pedido(s) antes do corte, {result.skipped.excluded} excluído(s)</span> : null}
             </div>
+          ) : null}
+
+          {tab === "balanco" && (cycle || culture) ? (
+            <p className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950" role="status">
+              Planejado só {[cycle && `da ${cycle.toLowerCase()}`, culture && `dos talhões com ${culture} ${cycle ? "nesse ciclo" : "(safra ou safrinha)"}`].filter(Boolean).join(" e ")}.
+              {cycle ? " Passagem e movimentações seguem o ciclo lançado." : ""} Pedidos SAP não têm ciclo nem cultura e entram inteiros{culture ? "; passagem e movimentações também são do núcleo todo, não da cultura" : ""}. Corretivos contam como safra.
+            </p>
           ) : null}
 
           {tab === "balanco" ? (

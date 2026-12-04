@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildBalance,
+  systemCultures,
   normalizeControl,
   purchaseLines,
   diffPlanningDoc,
@@ -154,6 +155,60 @@ test("balanço por núcleo × material: planejado, passagem, movimentações, pe
   assert.deepEqual(cut.skipped, { beforeCutoff: 1, excluded: 1 });
   assert.equal(cut.rows.find((row) => row.nucleus === "NC-A" && row.material === "CALCÁRIO X").ordered, 0);
   assert.equal(cut.rows.find((row) => row.nucleus === "NC-B" && row.material === "CALCÁRIO X").ordered, 0);
+  // Filtro de ciclo: planejado, passagem e movimentações do ciclo; pedidos entram inteiros.
+  const safrinha = buildBalance({ corretivos, adubacao, plots, control, purchases, centers: { C01: "NC-A" }, cycle: "Safrinha" });
+  const kSafrinha = safrinha.rows.find((row) => row.nucleus === "NC-A" && row.material === "PRODUTO K");
+  assert.deepEqual([kSafrinha.planned, kSafrinha.ordered], [5000, 10000]);
+  const calSafrinha = safrinha.rows.find((row) => row.nucleus === "NC-A" && row.material === "CALCÁRIO X");
+  assert.deepEqual([calSafrinha.planned, calSafrinha.stock, calSafrinha.ordered], [0, 0, 100000], "corretivo conta como safra; passagem é da safra");
+  // Filtro de cultura: só talhões com a cultura no ciclo do item (T-01 é algodão na safrinha).
+  const algodao = buildBalance({ corretivos, adubacao, plots, control, purchases, centers: { C01: "NC-A" }, culture: "ALGODÃO" });
+  assert.equal(algodao.rows.find((row) => row.nucleus === "NC-A" && row.material === "PRODUTO K").planned, 5000);
+  assert.equal(algodao.rows.find((row) => row.nucleus === "NC-B" && row.material === "CALCÁRIO X").planned, 0);
+  assert.deepEqual(systemCultures(plots), ["ALGODÃO", "MILHO", "SOJA"]);
   const after = normalizeControl({ ...control, stock: [{ ...control.stock[0], quantity: 60000 }], materials: {} });
   assert.deepEqual(diffPlanningDoc(control, after), ["Passagem alterada: NC-A · CALCARIO X (Safra) 50000 kg → NC-A · CALCARIO X (Safra) 60000 kg", "De-para removido: PRODUTO K GRANEL"]);
+});
+
+test("simulação de adubação: composto, manejos com déficit coberto e documento", async () => {
+  const { normalizePlotPlan, compareComposts, comparePrograms, diffPlanningDoc } = await import("../api/_generated/planning-sheets.mjs");
+  const simulation = {
+    dollar: 5,
+    products: [
+      { name: "UREIA", currency: "USD", price: 600, guarantee: { N: 45 } },
+      { name: "SSP", currency: "BRL", price: 2000, guarantee: { P: 20 } },
+      { name: "KCL", currency: "USD", price: 500, freight: 100, guarantee: { K: 60 } },
+    ],
+    composts: [{ name: "C1", operational: 50, biological: 0, dose: 5000, items: [
+      { material: "ESTERCO", price: 0, share: 60, guarantee: { N: 1, P: 1.5, K: 0.003 } },
+      { material: "CAMA", price: 300, share: 40, guarantee: { N: 1.4, P: 2, K: 2.2 } },
+    ] }],
+    programs: [
+      { id: "ref", name: "Mineral", lines: { safra: [{ product: "KCL", dose: 100 }], safrinha: [{ product: "UREIA", dose: 200 }, { product: "SSP", dose: 300 }] } },
+      { id: "org", name: "Composto", lines: { safra: [{ product: "COMPOSTO: C1", dose: 5000 }], safrinha: [{ product: "UREIA", dose: 100 }] } },
+    ],
+    reference: "ref",
+    sources: { N: "UREIA", P: "SSP", K: "KCL" },
+  };
+  const plan = normalizePlotPlan("adubacao", { items: [], values: {}, simulation });
+  const sim = plan.simulation;
+  assert.equal(sim.products[0].guarantee.N, 0.45);
+  const [c] = compareComposts(sim);
+  // t = 0,4×300 + 50 = 170; 5 t/ha → 850; N = 5000×(0,6×1% + 0,4×1,4%) = 58
+  assert.equal(c.costTon, 170);
+  assert.equal(c.costHa, 850);
+  assert.equal(c.perHa.N, 58);
+  // valor mineral: N 58/0,45 t × 3000 + P 85/0,2 × 2000 + K 53/0,6 × 2600 (K 0,003 é fração; 1 ou mais seria %)
+  assert.ok(Math.abs(c.mineralHa - (58 / 0.45 / 1000 * 3000 + 85 / 0.2 / 1000 * 2000 + 53 / 0.6 / 1000 * 2600)) < 0.02);
+  const rows = comparePrograms(sim, "safrinha");
+  const org = rows.find((row) => row.program.id === "org");
+  // safrinha: composto entrega N 45 contra 90 da referência e nenhum P (60) → falta coberta por ureia e SSP
+  assert.deepEqual(org.deficit, { N: 45, P: 60 });
+  assert.equal(org.deficitCost, 300 + 600);
+  assert.equal(org.adjustedCost, 300 + 900);
+  // empate no custo ajustado (1.200): cobrir a falta custa o mesmo que o manejo mineral
+  assert.equal(rows.find((row) => row.isReference).adjustedCost, 1200);
+  assert.equal(normalizePlotPlan("corretivos", { simulation }).simulation, undefined);
+  const changed = { ...plan, simulation: { ...sim, dollar: 6 } };
+  assert.ok(diffPlanningDoc(plan, changed).some((line) => line.includes("dólar")));
 });
