@@ -2985,6 +2985,26 @@ function ContentLoading({
     </section>
   );
 }
+// Configuração fixa do fundo do login: um objeto novo a cada render (ao digitar) reiniciava a animação.
+const loginGradient = {
+  preset: "custom",
+  color1: "#071a14",
+  color2: "#065f46",
+  color3: "#34d399",
+  speed: 16,
+  rotation: -20,
+  proportion: 38,
+  scale: 0.35,
+  distortion: 6,
+  swirl: 60,
+  swirlIterations: 6,
+  softness: 100,
+  shape: "Edge",
+  shapeSize: 40,
+} as const;
+const loginGradientStill = { ...loginGradient, speed: 0 };
+const loginGradientNoise = { opacity: 0.25 };
+
 function LoginScreen({
   error,
   loading,
@@ -3009,23 +3029,8 @@ function LoginScreen({
       <main className="relative isolate grid min-h-screen overflow-hidden bg-[#071a14]">
         <AnimatedGradient
           className="pointer-events-none"
-          config={{
-            preset: "custom",
-            color1: "#071a14",
-            color2: "#065f46",
-            color3: "#34d399",
-            speed: reduceMotion ? 0 : 16,
-            rotation: -20,
-            proportion: 38,
-            scale: 0.35,
-            distortion: 6,
-            swirl: 60,
-            swirlIterations: 6,
-            softness: 100,
-            shape: "Edge",
-            shapeSize: 40,
-          }}
-          noise={{ opacity: 0.25 }}
+          config={reduceMotion ? loginGradientStill : loginGradient}
+          noise={loginGradientNoise}
         />
         {/* Escurece as bordas para o texto e o formulário manterem contraste sobre o gradiente. */}
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,rgba(4,20,14,0.6)_75%)]" />
