@@ -98,12 +98,26 @@ async function exportBook(designs: StoredDesign[], fileName: string, base: PlotB
   XLSX.writeFile(book, fileName);
 }
 
+const draftStorageKey = "agronexus:manejo-rascunho";
+type SavedDraft = { draft: Draft; baseline: string };
+// Rascunho não salvo desta aba (a tela só monta no navegador, depois do login).
+function readSavedDraft(): SavedDraft | null {
+  try {
+    const saved = JSON.parse(globalThis.sessionStorage?.getItem(draftStorageKey) || "null") as Partial<SavedDraft> | null;
+    return saved?.draft ? { draft: saved.draft, baseline: saved.baseline || "" } : null;
+  } catch {
+    // Rascunho ilegível ou armazenamento bloqueado: segue sem recuperar.
+    return null;
+  }
+}
+
 const slug = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const [designs, setDesigns] = useState<StoredDesign[] | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [savedDraft] = useState(readSavedDraft);
+  const [notice, setNotice] = useState(savedDraft ? `A edição não salva de “${savedDraft.draft.name}” foi recuperada. Salve ou cancele.` : "");
   const [culture, setCulture] = useState("");
   const [group, setGroup] = useState("Todos");
   // Foco em uma tecnologia e/ou variedade: só os manejos que cobrem talhões com ela (pela base de talhões).
@@ -111,10 +125,46 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   // Manejos abertos: clique abre um; Ctrl+clique (⌘ no Mac) soma ou tira da seleção.
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(savedDraft?.draft ?? null);
   const [busy, setBusy] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [plotBase, setPlotBase] = useState<PlotBase | null>(null);
+  // A tela só aparece depois que a base de talhões responde (ou falha): sem isso, áreas e o aviso de
+  // "base indisponível" piscavam enquanto ela carregava.
+  const [baseLoaded, setBaseLoaded] = useState(false);
+  // Edição em andamento: o rascunho fica guardado na aba (sessionStorage) para não se perder ao trocar
+  // de tela no menu ou recarregar; Cancelar pergunta antes de descartar o que mudou.
+  const [draftBaseline, setDraftBaseline] = useState(savedDraft?.baseline ?? "");
+  const openDraft = (next: Draft) => {
+    setDraft(next);
+    setDraftBaseline(JSON.stringify(next));
+  };
+  const dirty = draft !== null && JSON.stringify(draft) !== draftBaseline;
+
+  useEffect(() => {
+    try {
+      if (draft && dirty) sessionStorage.setItem(draftStorageKey, JSON.stringify({ draft, baseline: draftBaseline }));
+      else sessionStorage.removeItem(draftStorageKey);
+    } catch {
+      // Sem armazenamento (cota, modo privado): o aviso ao sair da página ainda protege.
+    }
+  }, [draft, dirty, draftBaseline]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const cancelDraft = () => {
+    if (dirty && draft && !window.confirm(`Descartar as alterações em “${draft.name}”? Elas não foram salvas.`)) return;
+    setDraft(null);
+    setError("");
+  };
 
   const reload = useCallback(async () => {
     const result = await api<{ designs: StoredDesign[] }>();
@@ -131,7 +181,8 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     fetch("/api/imports?kind=talhoes", { credentials: "include" })
       .then((response) => (response.ok ? (response.json() as Promise<{ base?: PlotBase | null }>) : null))
       .then((result) => alive && setPlotBase(result?.base ?? null))
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => alive && setBaseLoaded(true));
     return () => {
       alive = false;
     };
@@ -238,7 +289,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
-  const startNew = () => setDraft({ id: "", revision: 0, source: "", updatedBy: "", updatedAt: "", culture: activeCulture || "Soja", family: "Manejo", name: "Novo manejo", format: "receita", sheet: "", note: "", applications: [{ key: "n0", label: "Aplicação 1", timing: "", dae: null, unit: "dose/ha" }], products: [], plots: [], varieties: [] });
+  const startNew = () => openDraft({ id: "", revision: 0, source: "", updatedBy: "", updatedAt: "", culture: activeCulture || "Soja", family: "Manejo", name: "Novo manejo", format: "receita", sheet: "", note: "", applications: [{ key: "n0", label: "Aplicação 1", timing: "", dae: null, unit: "dose/ha" }], products: [], plots: [], varieties: [] });
 
   return (
     <section className="space-y-4">
@@ -271,19 +322,19 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
       </section>
       {showLog ? <PlanningLog initialSource="manejo" onClose={() => setShowLog(false)} /> : null}
 
-      {designs === null && !error ? <p className="text-sm text-slate-500">Carregando…</p> : null}
-      {designs && !designs.length && !draft ? (
+      {(designs === null || !baseLoaded) && !error ? <LoadingSkeleton /> : null}
+      {!baseLoaded ? null : designs && !designs.length && !draft ? (
         <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">Nenhum manejo cadastrado ainda.</section>
       ) : null}
 
-      {draft ? (
+      {!baseLoaded ? null : draft ? (
         <DesignEditor
           allGroups={allGroups}
           busy={busy}
           draft={draft}
           families={families}
           cultures={[...new Set([...cultureOrder, ...cultures])]}
-          onCancel={() => { setDraft(null); setError(""); }}
+          onCancel={cancelDraft}
           onChange={setDraft}
           onSave={() => void save(draft)}
           plotBase={plotBase}
@@ -413,8 +464,8 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                   isAdmin={isAdmin}
                   key={item.id}
                   onDelete={() => void remove(item)}
-                  onDuplicate={() => setDraft({ ...toDraft(rawOf(item)), id: "", revision: 0, name: `${item.name} (cópia)`, source: "" })}
-                  onEdit={(version) => setDraft(version ? toDraft(version, rawOf(item)) : toDraft(rawOf(item)))}
+                  onDuplicate={() => openDraft({ ...toDraft(rawOf(item)), id: "", revision: 0, name: `${item.name} (cópia)`, source: "" })}
+                  onEdit={(version) => openDraft(version ? toDraft(version, rawOf(item)) : toDraft(rawOf(item)))}
                 />
               ))}
             </div>
@@ -690,6 +741,13 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
     if (used && !window.confirm("Esta aplicação tem doses preenchidas. Remover mesmo assim?")) return;
     set({ applications: draft.applications.filter((application) => application.key !== key), products: draft.products.map((product) => ({ ...product, doses: Object.fromEntries(Object.entries(product.doses).filter(([k]) => k !== key)) })) });
   };
+  // Remover produto com doses preenchidas pede confirmação, como já acontece ao remover uma aplicação.
+  const removeProduct = (index: number) => {
+    const product = draft.products[index];
+    const hasDoses = Object.values(product.doses).some((value) => parseDose(value) > 0);
+    if (hasDoses && !window.confirm(`Remover “${product.product || "este produto"}” e as doses preenchidas?`)) return;
+    set({ products: draft.products.filter((_, i) => i !== index) });
+  };
   const sortByDae = () => set({ applications: [...draft.applications].sort((a, b) => (a.dae ?? 99999) - (b.dae ?? 99999)) });
   const duplicates = draft.products.filter((product, index) => product.product.trim() && draft.products.findIndex((other) => other.product.trim().toUpperCase() === product.product.trim().toUpperCase() && other.group.trim().toLowerCase() === product.group.trim().toLowerCase()) !== index);
 
@@ -746,7 +804,7 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
                           <option value="dose/ha">/ha</option>
                           <option value="dose/100 kg">/100 kg</option>
                         </select>
-                        <button aria-label={`Remover ${application.label}`} className="px-1 text-slate-400 hover:text-rose-700" onClick={() => removeApplication(application.key)} type="button">×</button>
+                        <button aria-label={`Remover ${application.label}`} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700" onClick={() => removeApplication(application.key)} type="button">×</button>
                       </div>
                     </div>
                   </th>
@@ -771,7 +829,7 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
                       />
                     </td>
                   ))}
-                  <td className="px-1"><button aria-label={`Remover ${product.product || "produto"}`} className="px-2 text-slate-400 hover:text-rose-700" onClick={() => set({ products: draft.products.filter((_, i) => i !== index) })} type="button">×</button></td>
+                  <td className="px-1"><button aria-label={`Remover ${product.product || "produto"}`} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700" onClick={() => removeProduct(index)} type="button">×</button></td>
                 </tr>
               ))}
             </tbody>
@@ -849,7 +907,7 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
                           <td className="px-2 py-1">{found?.farm || plot.farm || "—"}</td>
                           <td className="px-2 py-1 tabular-nums">{whole.format(found?.area ?? plot.area)}</td>
                           <td className="px-2 py-1">{(rule.crop === "soja" ? found?.soy : found?.safrinha) || plot.variety || "—"}</td>
-                          <td className="px-1"><button aria-label={`Remover talhão ${plot.plot}`} className="px-2 text-slate-400 hover:text-rose-700" onClick={() => set({ plots: draft.plots.filter((_, i) => i !== index) })} type="button">×</button></td>
+                          <td className="px-1"><button aria-label={`Remover talhão ${plot.plot}`} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700" onClick={() => set({ plots: draft.plots.filter((_, i) => i !== index) })} type="button">×</button></td>
                         </tr>
                       );
                     })}
@@ -868,6 +926,19 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
         <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook([preview], `manejo-${slug(draft.culture)}-${slug(draft.name)}.xlsx`)} type="button">Exportar como está</button>
       </div>
     </form>
+  );
+}
+
+// Esqueleto da lista e do detalhe enquanto os manejos e a base de talhões carregam.
+function LoadingSkeleton() {
+  return (
+    <div aria-busy="true" className="grid gap-4 xl:grid-cols-[300px_minmax(0,1fr)]" role="status">
+      <span className="sr-only">Carregando manejos e base de talhões…</span>
+      <div className="grid content-start gap-2">
+        {[0, 1, 2, 3].map((item) => <div className="h-16 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none" key={item} />)}
+      </div>
+      <div className="h-80 animate-pulse rounded-2xl bg-slate-100 motion-reduce:animate-none" />
+    </div>
   );
 }
 
