@@ -7,6 +7,7 @@
 //   GET  &history=<id>          → últimas versões de um manejo
 //   POST { action: "save", design, baseRevision }   → cria (sem id) ou altera
 //   POST { action: "delete", id, baseRevision }     → exclui (fica no histórico)
+//   POST { action: "restore", id, baseRevision }    → desfaz a exclusão (botão Desfazer)
 import { createHash, randomBytes } from "node:crypto";
 import { currentUser, ensureSchema, sendError, sql } from "./_core.js";
 import { canSeePreview } from "../lib/feature-access.mjs";
@@ -107,6 +108,21 @@ export async function deleteDesign(id, baseRevision, actor, login = "") {
   if (!updated[0]) throw fail(409, "Este manejo foi alterado ou excluído por outra pessoa. Recarregue a tela.");
   await db`INSERT INTO agronexus_manejo_versions (design_id, revision, payload, deleted, updated_by, updated_login)
     VALUES (${String(id)}, ${Number(updated[0].revision)}, ${JSON.stringify(updated[0].payload)}::jsonb, TRUE, ${actor}, ${login})`;
+  return { id: String(id), revision: Number(updated[0].revision) };
+}
+
+// Desfazer exclusão: só a partir da versão excluída (se alguém mexeu depois, não restaura por cima).
+export async function restoreDesign(id, baseRevision, actor, login = "") {
+  await ensureManejoSchema();
+  const db = sql();
+  const updated = await db`UPDATE agronexus_manejo_designs
+    SET deleted = FALSE, revision = revision + 1, updated_by = ${actor}, updated_at = NOW()
+    WHERE id = ${String(id)} AND revision = ${Number(baseRevision)} AND deleted = TRUE
+    RETURNING revision, payload`;
+  if (!updated[0]) throw fail(409, "Não foi possível desfazer: o manejo mudou depois da exclusão. Recarregue a tela e veja o histórico de alterações.");
+  await db`INSERT INTO agronexus_manejo_versions (design_id, revision, payload, deleted, updated_by, updated_login)
+    VALUES (${String(id)}, ${Number(updated[0].revision)}, ${JSON.stringify(updated[0].payload)}::jsonb, FALSE, ${actor}, ${login})`;
+  return { id: String(id), revision: Number(updated[0].revision) };
 }
 
 // Carga inicial a partir das planilhas: id estável por arquivo/aba/manejo; não sobrescreve o que já existe.
@@ -142,11 +158,13 @@ export async function changeLog(limit = 200) {
   const recent = await db`SELECT design_id, revision, payload, deleted, updated_by, updated_login, updated_at::text AS updated_at
     FROM agronexus_manejo_versions ORDER BY updated_at DESC, revision DESC LIMIT ${limit}`;
   const ids = [...new Set(recent.map((row) => row.design_id))];
-  const all = ids.length ? await db`SELECT design_id, revision, payload FROM agronexus_manejo_versions WHERE design_id = ANY(${ids})` : [];
-  const byKey = new Map(all.map((row) => [`${row.design_id}|${Number(row.revision)}`, row.payload]));
+  const all = ids.length ? await db`SELECT design_id, revision, payload, deleted FROM agronexus_manejo_versions WHERE design_id = ANY(${ids})` : [];
+  const byKey = new Map(all.map((row) => [`${row.design_id}|${Number(row.revision)}`, row]));
   return recent.map((row) => {
     const revision = Number(row.revision);
-    const previous = byKey.get(`${row.design_id}|${revision - 1}`) || null;
+    const before = byKey.get(`${row.design_id}|${revision - 1}`) || null;
+    const previous = before?.payload || null;
+    const restored = Boolean(before?.deleted) && !row.deleted;
     const design = row.payload;
     return {
       source: "manejo",
@@ -156,8 +174,8 @@ export async function changeLog(limit = 200) {
       login: row.updated_login || logins.get(String(row.updated_by || "").trim().toLowerCase()) || "",
       target: `${design.culture} · ${design.family} · ${design.name}`,
       revision,
-      kind: row.deleted ? "excluído" : previous ? "alterado" : "criado",
-      changes: diffDesign(previous, design, row.deleted),
+      kind: row.deleted ? "excluído" : restored ? "restaurado" : previous ? "alterado" : "criado",
+      changes: restored ? ["Exclusão desfeita"] : diffDesign(previous, design, row.deleted),
     };
   });
 }
@@ -197,10 +215,8 @@ export async function manejoHandler(request, response, url) {
     const actor = user.display_name || user.name || user.username;
     const body = await jsonBody(request);
     if (body.action === "save") return response.status(200).json(await saveDesign(body.design, body.baseRevision, actor, user.username));
-    if (body.action === "delete") {
-      await deleteDesign(body.id, body.baseRevision, actor, user.username);
-      return response.status(200).json({ ok: true });
-    }
+    if (body.action === "delete") return response.status(200).json({ ok: true, ...(await deleteDesign(body.id, body.baseRevision, actor, user.username)) });
+    if (body.action === "restore") return response.status(200).json(await restoreDesign(body.id, body.baseRevision, actor, user.username));
     return sendError(response, 400, "Ação inválida.");
   } catch (error) {
     if (error instanceof ManejoValidationError || error?.name === "ManejoValidationError") return sendError(response, 400, error.message);

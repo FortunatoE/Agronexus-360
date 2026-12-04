@@ -14,7 +14,7 @@ const dayKey = (at: string) => {
   return Number.isNaN(date.getTime()) ? at.slice(0, 10) : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
 const sourceLabels: Record<Source, string> = { manejo: "Planejamento de manejo", talhoes: "Talhões e variedades", planejamento: "Solo, adubação e aéreos" };
-const kindTone: Record<string, string> = { criado: "bg-emerald-100 text-emerald-900", alterado: "bg-sky-100 text-sky-900", excluído: "bg-rose-100 text-rose-900" };
+const kindTone: Record<string, string> = { criado: "bg-emerald-100 text-emerald-900", alterado: "bg-sky-100 text-sky-900", excluído: "bg-rose-100 text-rose-900", restaurado: "bg-amber-100 text-amber-900" };
 
 async function load(kind: Source) {
   const response = await fetch(`/api/imports?kind=${kind}&log=1`, { credentials: "include" });

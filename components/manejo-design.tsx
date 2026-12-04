@@ -8,6 +8,8 @@ import type { BasePlot, PlotBase } from "@/lib/plot-base";
 import { positioningSheet, type Positioning } from "@/lib/herbicide-positioning";
 import { HerbicidePositioning } from "@/components/herbicide-positioning";
 import { PlanningLog } from "@/components/planning-log";
+import { ChevronDown } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 type DraftProduct = Omit<ManejoProduct, "doses"> & { doses: Record<string, number | string> };
 type Draft = Omit<StoredDesign, "products"> & { products: DraftProduct[] };
@@ -42,7 +44,15 @@ const dose = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
 const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const formatLabels: Record<ManejoDesign["format"], string> = { receita: "Receita", talhao: "Por talhão", variedade: "Por variedade", tratamento: "TS e sulco", posicionamento: "Posicionamento por talhão" };
 const orderOf = (list: string[], value: string) => (list.indexOf(value) < 0 ? 99 : list.indexOf(value));
-const input = "rounded-lg border border-slate-300 px-2 py-1 text-sm";
+const input = "min-h-9 rounded-lg border border-slate-300 px-2 py-1 text-sm";
+// Alvos de no mínimo 36 px no computador e 44 px no celular.
+const primaryButton = "inline-flex min-h-9 items-center justify-center rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white disabled:opacity-60 max-sm:min-h-11";
+const secondaryButton = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold disabled:opacity-60 max-sm:min-h-11";
+const primarySmall = "inline-flex min-h-9 items-center rounded-lg bg-emerald-800 px-3 text-sm font-bold text-white disabled:opacity-60 max-sm:min-h-11";
+const secondarySmall = "inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold disabled:opacity-60 max-sm:min-h-11";
+const smallButton = "min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold max-sm:min-h-11";
+const menuItem = "min-h-9 max-sm:min-h-11";
+const selectClass = "min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm font-normal max-sm:min-h-11";
 
 async function api<T>(query = "", body?: object): Promise<T> {
   const response = await fetch(`/api/imports?kind=manejo${query}`, body
@@ -160,6 +170,22 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
+  // Exclusão recente que ainda pode ser desfeita pelo aviso.
+  const [undo, setUndo] = useState<{ id: string; revision: number; name: string } | null>(null);
+  const say = (text: string) => {
+    setNotice(text);
+    setUndo(null);
+  };
+  // Aviso de sucesso some sozinho (com Desfazer, fica um pouco mais).
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => {
+      setNotice("");
+      setUndo(null);
+    }, undo ? 10000 : 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice, undo]);
+
   const cancelDraft = () => {
     if (dirty && draft && !window.confirm(`Descartar as alterações em “${draft.name}”? Elas não foram salvas.`)) return;
     setDraft(null);
@@ -236,6 +262,12 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     : [];
   const chosen = selectedIds.map((id) => visible.find((design) => design.id === id)).filter((design): design is StoredDesign => Boolean(design));
   const selectedList = chosen.length ? chosen : visible.slice(0, 1);
+  // Abre junto (caixa na lista ou Ctrl+clique) ou tira da seleção; sempre fica ao menos um aberto.
+  const toggleOpen = (id: string) => {
+    const current = selectedList.map((item) => item.id);
+    const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+    setSelectedIds(next.length ? next : [id]);
+  };
   const families = [...new Set([...familyOrder, ...sorted.map((design) => design.family)])];
   const productNames = [...new Set(sorted.flatMap((design) => design.products.map((product) => product.product)))].sort();
   const allGroups = [...new Set([...groupOrder, ...sorted.flatMap((design) => design.products.map((product) => product.group))])];
@@ -249,7 +281,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
       setCulture(next.culture);
       setSelectedIds([result.id]);
       setDraft(null);
-      setNotice(`“${next.name}” salvo (versão ${result.revision}).`);
+      say(`“${next.name}” salvo (versão ${result.revision}).`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao salvar.");
     } finally {
@@ -263,7 +295,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     try {
       const result = await api<{ id: string; revision: number }>("", { action: "save", design: { ...rawOf(design), positioning }, baseRevision: rawOf(design).revision });
       await reload();
-      setNotice(`“${design.name}” salvo (versão ${result.revision}).`);
+      say(`“${design.name}” salvo (versão ${result.revision}).`);
       return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao salvar.");
@@ -278,10 +310,11 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     setBusy(true);
     setError("");
     try {
-      await api("", { action: "delete", id: design.id, baseRevision: design.revision });
+      const result = await api<{ revision: number }>("", { action: "delete", id: design.id, baseRevision: design.revision });
       await reload();
       setSelectedIds([]);
-      setNotice(`“${design.name}” excluído.`);
+      say(`“${design.name}” excluído.`);
+      setUndo({ id: design.id, revision: result.revision, name: design.name });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao excluir.");
     } finally {
@@ -289,36 +322,61 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
+  async function undoDelete() {
+    if (!undo) return;
+    const target = undo;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ id: string; revision: number }>("", { action: "restore", id: target.id, baseRevision: target.revision });
+      await reload();
+      setSelectedIds([result.id]);
+      say(`“${target.name}” restaurado (versão ${result.revision}).`);
+    } catch (reason) {
+      setUndo(null);
+      setError(reason instanceof Error ? reason.message : "Falha ao desfazer a exclusão.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const chooseCulture = (item: string) => {
+    setCulture(item);
+    setGroup("Todos");
+    setSelectedIds([]);
+    setPlanFilters({});
+  };
+
   const startNew = () => openDraft({ id: "", revision: 0, source: "", updatedBy: "", updatedAt: "", culture: activeCulture || "Soja", family: "Manejo", name: "Novo manejo", format: "receita", sheet: "", note: "", applications: [{ key: "n0", label: "Aplicação 1", timing: "", dae: null, unit: "dose/ha" }], products: [], plots: [], varieties: [] });
 
   return (
     <section className="space-y-4">
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="max-w-3xl text-sm text-slate-600">
-            O desenho a ser seguido por cultura e grupo. As alterações são feitas aqui e ficam com histórico de versões; use os botões de exportação para levar as definições ao Excel. Não altera o planejamento importado do SAP.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-2xl text-sm text-slate-600">Desenho por cultura e família, com histórico de versões. Não altera o planejamento importado do SAP.</p>
           <div className="flex flex-wrap gap-2">
-            {inCulture.length ? (
-              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook(inCulture, `desenho-manejo-${slug(activeCulture)}.xlsx`, plotBase)} type="button">
-                Exportar {activeCulture}
-              </button>
-            ) : null}
+            <button aria-expanded={showLog} className={secondaryButton} onClick={() => setShowLog(!showLog)} type="button">Histórico de alterações</button>
             {sorted.length ? (
-              <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook(sorted, "desenho-manejo-completo.xlsx", plotBase)} type="button">
-                Exportar tudo
-              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button className={secondaryButton} type="button">Exportar<ChevronDown aria-hidden="true" className="size-4" /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {inCulture.length ? <DropdownMenuItem className={menuItem} onSelect={() => void exportBook(inCulture, `desenho-manejo-${slug(activeCulture)}.xlsx`, plotBase)}>Manejos de {activeCulture}</DropdownMenuItem> : null}
+                  <DropdownMenuItem className={menuItem} onSelect={() => void exportBook(sorted, "desenho-manejo-completo.xlsx", plotBase)}>Todos os manejos</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : null}
-            <button aria-expanded={showLog} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => setShowLog(!showLog)} type="button">Histórico de alterações</button>
-            {isAdmin ? (
-              <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy || Boolean(draft)} onClick={startNew} type="button">
-                Novo manejo
-              </button>
-            ) : null}
+            {isAdmin ? <button className={primaryButton} disabled={busy || Boolean(draft)} onClick={startNew} type="button">Novo manejo</button> : null}
           </div>
         </div>
-        {error ? <p className="mt-3 rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{error}</p> : null}
-        {notice && !error ? <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" role="status">{notice}</p> : null}
+        {error && !draft ? <p className="mt-3 rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{error}</p> : null}
+        {notice && !error ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" role="status">
+            <span>{notice}</span>
+            {undo ? <button className="min-h-9 rounded-lg border border-emerald-700 bg-white px-3 text-sm font-bold max-sm:min-h-11" disabled={busy} onClick={() => void undoDelete()} type="button">Desfazer</button> : null}
+          </div>
+        ) : null}
       </section>
       {showLog ? <PlanningLog initialSource="manejo" onClose={() => setShowLog(false)} /> : null}
 
@@ -331,7 +389,9 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
         <DesignEditor
           allGroups={allGroups}
           busy={busy}
+          dirty={dirty}
           draft={draft}
+          error={error}
           families={families}
           cultures={[...new Set([...cultureOrder, ...cultures])]}
           onCancel={cancelDraft}
@@ -342,14 +402,28 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
         />
       ) : cultures.length ? (
         <>
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Cultura">
+          <div
+            aria-label="Cultura"
+            className="flex flex-wrap gap-1 border-b border-slate-200"
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+              event.preventDefault();
+              const index = cultures.indexOf(activeCulture);
+              const next = cultures[(index + (event.key === "ArrowRight" ? 1 : -1) + cultures.length) % cultures.length];
+              chooseCulture(next);
+              event.currentTarget.querySelector<HTMLButtonElement>(`[data-culture="${CSS.escape(next)}"]`)?.focus();
+            }}
+            role="tablist"
+          >
             {cultures.map((item) => (
               <button
                 aria-selected={item === activeCulture}
-                className={`rounded-xl px-4 py-2 text-sm font-bold ${item === activeCulture ? "bg-emerald-800 text-white" : "border border-slate-300 bg-white text-slate-700"}`}
+                className={`-mb-px min-h-11 border-b-2 px-4 text-sm font-bold ${item === activeCulture ? "border-emerald-700 text-emerald-900" : "border-transparent text-slate-600 hover:text-slate-900"}`}
+                data-culture={item}
                 key={item}
-                onClick={() => { setCulture(item); setGroup("Todos"); setSelectedIds([]); setPlanFilters({}); }}
+                onClick={() => chooseCulture(item)}
                 role="tab"
+                tabIndex={item === activeCulture ? 0 : -1}
                 type="button"
               >
                 {item}
@@ -360,7 +434,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
             {["Todos", ...groups].map((item) => (
               <button
                 aria-pressed={item === activeGroup}
-                className={`rounded-full px-3 py-1 text-xs font-bold ${item === activeGroup ? "bg-emerald-100 text-emerald-900 ring-1 ring-emerald-700" : "border border-slate-300 bg-white text-slate-600"}`}
+                className={`min-h-9 rounded-full px-3 text-sm font-semibold max-sm:min-h-11 ${item === activeGroup ? "bg-emerald-100 text-emerald-900 ring-1 ring-emerald-700" : "border border-slate-300 bg-white text-slate-600"}`}
                 key={item}
                 onClick={() => { setGroup(item); setSelectedIds([]); }}
                 type="button"
@@ -374,16 +448,16 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
               {planFilterFields.filter((field) => field.basic).map((field) => (
                 <label className="grid gap-1 text-xs font-semibold" key={field.key}>
                   {field.label}
-                  <select className="max-w-[260px] rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setPlanFilter(field.key, event.target.value)} value={planFilters[field.key] || ""}>
+                  <select className={`max-w-[260px] ${selectClass}`} onChange={(event) => setPlanFilter(field.key, event.target.value)} value={planFilters[field.key] || ""}>
                     <option value="">Todas</option>
                     {optionsFor(field).map((item) => <option key={item}>{item}</option>)}
                   </select>
                 </label>
               ))}
-              <button aria-expanded={showAdvanced} className={`mb-0.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${advancedCount ? "border-emerald-700 bg-emerald-50 text-emerald-900" : "border-slate-300"}`} onClick={() => setShowAdvanced(!showAdvanced)} type="button">
+              <button aria-expanded={showAdvanced} className={`min-h-9 rounded-lg border px-3 text-sm font-semibold max-sm:min-h-11 ${advancedCount ? "border-emerald-700 bg-emerald-50 text-emerald-900" : "border-slate-300"}`} onClick={() => setShowAdvanced(!showAdvanced)} type="button">
                 Filtros avançados{advancedCount ? ` (${advancedCount})` : ""}
               </button>
-              {filterLabel ? <button className="mb-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold" onClick={() => setPlanFilters({})} type="button">Limpar filtros</button> : null}
+              {filterLabel ? <button className={smallButton} onClick={() => setPlanFilters({})} type="button">Limpar filtros</button> : null}
               <span className="pb-1.5 text-xs text-slate-500">{filterLabel ? `${visible.length} manejo(s) · ${filterLabel}` : "Filtre pelos talhões da base (tecnologia e variedade da cultura de cada manejo)."}</span>
             </div>
             {showAdvanced ? (
@@ -391,7 +465,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 {planFilterFields.filter((field) => !field.basic).map((field) => (
                   <label className="grid gap-1 text-xs font-semibold" key={field.key}>
                     {field.label}
-                    <select className="max-w-[220px] rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setPlanFilter(field.key, event.target.value)} value={planFilters[field.key] || ""}>
+                    <select className={`max-w-[220px] ${selectClass}`} onChange={(event) => setPlanFilter(field.key, event.target.value)} value={planFilters[field.key] || ""}>
                       <option value="">Todos</option>
                       {optionsFor(field).map((item) => <option key={item}>{item}</option>)}
                     </select>
@@ -399,7 +473,7 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                 ))}
                 <label className="grid gap-1 text-xs font-semibold">
                   Produto (manejos que usam)
-                  <select className="max-w-[220px] rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setPlanFilter("product", event.target.value)} value={planFilters.product || ""}>
+                  <select className={`max-w-[220px] ${selectClass}`} onChange={(event) => setPlanFilter("product", event.target.value)} value={planFilters.product || ""}>
                     <option value="">Todos</option>
                     {productOptions.map((item) => <option key={item}>{item}</option>)}
                   </select>
@@ -420,18 +494,11 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                       const area = designArea(design);
                       const active = selectedList.some((item) => item.id === design.id);
                       return (
-                        <li key={design.id}>
+                        <li className="relative" key={design.id}>
                           <button
                             aria-current={active ? "true" : undefined}
-                            className={`w-full rounded-xl border p-3 text-left text-sm ${active ? "border-emerald-700 bg-emerald-50" : "border-slate-200 bg-white hover:border-slate-300"}`}
-                            onClick={(event) => {
-                              if (event.ctrlKey || event.metaKey) {
-                                const current = selectedList.map((item) => item.id);
-                                const next = current.includes(design.id) ? current.filter((id) => id !== design.id) : [...current, design.id];
-                                setSelectedIds(next.length ? next : [design.id]);
-                              } else setSelectedIds([design.id]);
-                            }}
-                            title="Ctrl+clique para ver mais de um manejo"
+                            className={`w-full rounded-xl border p-3 pr-12 text-left text-sm ${active ? "border-emerald-700 bg-emerald-50" : "border-slate-200 bg-white hover:border-slate-300"}`}
+                            onClick={(event) => (event.ctrlKey || event.metaKey ? toggleOpen(design.id) : setSelectedIds([design.id]))}
                             type="button"
                           >
                             <span className="font-semibold">{design.name}</span>
@@ -442,16 +509,24 @@ export function ManejoDesignView({ isAdmin }: { isAdmin: boolean }) {
                               {design.format === "variedade" ? ` · ${design.varieties.length} variedade(s)` : ""}
                             </span>
                           </button>
+                          <label className="absolute right-0.5 top-0.5 flex size-11 cursor-pointer items-center justify-center" title="Abrir junto com os outros marcados">
+                            <input aria-label={`Abrir “${design.name}” junto com os outros`} checked={active} className="size-4 accent-emerald-800" onChange={() => toggleOpen(design.id)} type="checkbox" />
+                          </label>
                         </li>
                       );
                     })}
                   </ul>
                 </div>
               ))}
-              {!visible.length ? <p className="text-sm text-slate-500">Nenhum manejo de {familyLabel(activeGroup).toLowerCase()} nesta cultura.</p> : null}
+              {!visible.length ? (
+                <div className="grid justify-items-start gap-2 text-sm text-slate-500">
+                  <p>{filterLabel ? "Nenhum manejo com esses filtros." : activeGroup === "Todos" ? "Nenhum manejo nesta cultura." : `Nenhum manejo de ${familyLabel(activeGroup).toLowerCase()} nesta cultura.`}</p>
+                  {filterLabel ? <button className={smallButton} onClick={() => setPlanFilters({})} type="button">Limpar filtros</button> : null}
+                </div>
+              ) : null}
             </nav>
             <div className="grid min-w-0 content-start gap-4">
-              {selectedList.length > 1 ? <p className="text-xs text-slate-500">{selectedList.length} manejos abertos, um abaixo do outro. Ctrl+clique na lista para incluir ou tirar; clique simples volta a um só.</p> : null}
+              {selectedList.length > 1 ? <p className="text-xs text-slate-500">{selectedList.length} manejos abertos, um abaixo do outro. Marque ou desmarque a caixa na lista para incluir ou tirar; clicar no nome volta a um só.</p> : null}
               {selectedList.map((item) => item.format === "posicionamento" ? (
                 <HerbicidePositioning base={plotBase} busy={busy} design={rawOf(item)} focus={focus} isAdmin={isAdmin} key={item.id} onSave={(positioning) => savePositioning(item, positioning)} />
               ) : (
@@ -512,6 +587,12 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
     return map;
   }, new Map<string, { plots: number; area: number }>())].sort((a, b) => b[1].area - a[1].area);
   const units = [...new Set(applications.map((application) => application.unit))];
+  // Avisos de abrangência juntos num só bloco recolhível.
+  const coverageNotes = [
+    ...(!coverage?.fromBase ? ["Base de talhões indisponível: talhões e áreas são os gravados no manejo."] : []),
+    ...(coverage?.missing.length ? [`Talhões que não estão na base: ${coverage.missing.join(", ")}.`] : []),
+    ...(coverage?.unusedValues.length ? [`Sem talhão na base hoje: ${coverage.unusedValues.join(", ")}.`] : []),
+  ];
 
   async function toggleVersions() {
     if (versions) return setVersions(null);
@@ -528,18 +609,18 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
         <div>
           <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{design.culture} · {design.family} · {formatLabels[design.format]}</p>
           <h3 className="mt-1 text-lg font-semibold">{design.name}</h3>
-          <p className="mt-1 text-xs text-slate-500">
-            Versão {design.revision} · {design.updatedBy}{design.updatedAt ? ` em ${dateTime.format(new Date(design.updatedAt))}` : ""}
-            {design.source ? ` · origem: ${design.source}` : ""}
-            {design.note ? ` · ${design.note}` : ""}
-          </p>
-          <p className="mt-1 text-xs font-semibold text-emerald-900">
-            Abrangência: {describeCoverage(design.coverage)}
-            {coverage?.fromBase ? <span className="font-normal text-slate-500"> · talhões e áreas da base de talhões</span> : <span className="font-normal text-amber-800"> · base de talhões indisponível: usando os talhões gravados</span>}
-          </p>
+          {design.note ? <p className="mt-1 text-sm text-slate-700">{design.note}</p> : null}
+          <p className="mt-1 text-sm text-slate-700">Abrangência: <span className="font-semibold">{describeCoverage(design.coverage)}</span></p>
           {focus ? <p className="mt-1 inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900">Mostrando só {focus.label}: {scopedPlots.length} de {design.plots.length} talhões</p> : null}
-          {coverage?.missing.length ? <p className="text-xs text-amber-800">Talhões que não estão na base: {coverage.missing.join(", ")}.</p> : null}
-          {coverage?.unusedValues.length ? <p className="text-xs text-slate-500">Sem talhão na base hoje: {coverage.unusedValues.join(", ")}.</p> : null}
+          {coverageNotes.length ? (
+            <details className="mt-1 text-xs text-amber-800">
+              <summary className="cursor-pointer font-semibold">{coverageNotes.length === 1 ? "1 aviso" : `${coverageNotes.length} avisos`} de abrangência</summary>
+              <ul className="mt-1 list-disc pl-4">{coverageNotes.map((note) => <li key={note}>{note}</li>)}</ul>
+            </details>
+          ) : null}
+          <p className="mt-1 text-xs text-slate-500" title={design.source ? `Origem: ${design.source}` : undefined}>
+            Versão {design.revision} · {design.updatedBy}{design.updatedAt ? ` em ${dateTime.format(new Date(design.updatedAt))}` : ""}
+          </p>
         </div>
         <dl className="grid grid-cols-3 gap-3 text-sm">
           <div><dt className="text-xs text-slate-500">Aplicações</dt><dd className="font-semibold tabular-nums">{applications.length}</dd></div>
@@ -548,16 +629,24 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
         </dl>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {isAdmin ? (
-          <>
-            <button className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => onEdit()} type="button">Editar</button>
-            <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" disabled={busy} onClick={onDuplicate} type="button">Duplicar</button>
-          </>
-        ) : null}
-        <button aria-pressed={expanded} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => setExpanded(!expanded)} type="button">{expanded ? "Sair da tela cheia (Esc)" : "Expandir"}</button>
-        <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => void exportBook([design], `manejo-${slug(design.culture)}-${slug(design.name)}.xlsx`)} type="button">Exportar este manejo</button>
-        <button aria-expanded={Boolean(versions)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" onClick={() => void toggleVersions()} type="button">{versions ? "Ocultar versões" : "Versões"}</button>
-        {isAdmin ? <button className="rounded-lg border border-rose-300 px-3 py-1.5 text-sm font-semibold text-rose-800" disabled={busy} onClick={onDelete} type="button">Excluir</button> : null}
+        {isAdmin ? <button className={primarySmall} disabled={busy} onClick={() => onEdit()} type="button">Editar</button> : null}
+        <button aria-pressed={expanded} className={secondarySmall} onClick={() => setExpanded(!expanded)} type="button">{expanded ? "Sair da tela cheia (Esc)" : "Expandir"}</button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button aria-label={`Mais ações de ${design.name}`} className={secondarySmall} type="button">Mais<ChevronDown aria-hidden="true" className="size-4" /></button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {isAdmin ? <DropdownMenuItem className={menuItem} disabled={busy} onSelect={onDuplicate}>Duplicar</DropdownMenuItem> : null}
+            <DropdownMenuItem className={menuItem} onSelect={() => void exportBook([design], `manejo-${slug(design.culture)}-${slug(design.name)}.xlsx`)}>Exportar este manejo</DropdownMenuItem>
+            <DropdownMenuItem className={menuItem} onSelect={() => void toggleVersions()}>{versions ? "Ocultar versões" : "Ver versões"}</DropdownMenuItem>
+            {isAdmin ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className={menuItem} disabled={busy} onSelect={onDelete} variant="destructive">Excluir</DropdownMenuItem>
+              </>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       {versionError ? <p className="mt-2 text-sm text-rose-800">{versionError}</p> : null}
       {versions ? (
@@ -570,7 +659,7 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
                 <span className="block text-xs text-slate-500">{version.design.products.length} produtos · {version.design.applications.length} aplicações · {version.design.plots.length} talhões</span>
               </span>
               {isAdmin && version.revision !== design.revision ? (
-                <button className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold" onClick={() => onEdit(version.design)} type="button">Restaurar (abre a edição)</button>
+                <button className={smallButton} onClick={() => onEdit(version.design)} type="button">Restaurar (abre a edição)</button>
               ) : null}
             </li>
           ))}
@@ -708,9 +797,11 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
   );
 }
 
-function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, onChange, onSave, plotBase, productNames }: {
+function DesignEditor({ allGroups, busy, cultures, dirty, draft, error, families, onCancel, onChange, onSave, plotBase, productNames }: {
   allGroups: string[];
   busy: boolean;
+  dirty: boolean;
+  error: string;
   cultures: string[];
   draft: Draft;
   families: string[];
@@ -762,7 +853,10 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold">{draft.id ? `Editando: ${draft.name}` : "Novo manejo"}</h3>
-        <p className="text-xs text-slate-500">{draft.id ? `Baseado na versão ${draft.revision}. Ao salvar, vira a versão ${draft.revision + 1}.` : "Será criado ao salvar."}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-xs text-slate-500">{draft.id ? `Baseado na versão ${draft.revision}. Ao salvar, vira a versão ${draft.revision + 1}.` : "Será criado ao salvar."}</p>
+          <button className={smallButton} onClick={() => void exportBook([preview], `manejo-${slug(draft.culture)}-${slug(draft.name)}.xlsx`)} type="button">Exportar como está</button>
+        </div>
       </div>
       <datalist id="manejo-cultures">{cultures.map((item) => <option key={item} value={item} />)}</datalist>
       <datalist id="manejo-families">{families.map((item) => <option key={item} value={item} />)}</datalist>
@@ -779,8 +873,8 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-semibold">Produtos e doses</h4>
           <div className="flex gap-2">
-            <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={sortByDae} type="button">Ordenar aplicações por DAE</button>
-            <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={addApplication} type="button">+ Aplicação</button>
+            <button className={smallButton} onClick={sortByDae} type="button">Ordenar aplicações por DAE</button>
+            <button className={smallButton} onClick={addApplication} type="button">+ Aplicação</button>
           </div>
         </div>
         <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200">
@@ -835,7 +929,7 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
             </tbody>
           </table>
         </div>
-        <button className="mt-2 rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => set({ products: [...draft.products, { group: draft.products.at(-1)?.group || draft.family, product: "", doses: {}, total: 0, applications: 0 }] })} type="button">+ Produto</button>
+        <button className={`mt-2 ${smallButton}`} onClick={() => set({ products: [...draft.products, { group: draft.products.at(-1)?.group || draft.family, product: "", doses: {}, total: 0, applications: 0 }] })} type="button">+ Produto</button>
         {duplicates.length ? <p className="mt-2 text-sm text-rose-800">Produto repetido no mesmo grupo: {duplicates.map((product) => product.product).join(", ")}.</p> : null}
         <p className="mt-1 text-xs text-slate-500">Dose em branco ou zero = produto não aplicado naquela aplicação. Use vírgula ou ponto para decimais.</p>
       </section>
@@ -886,8 +980,8 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
         {rule.mode === "lista" ? (
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <button aria-expanded={showPlots} className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => setShowPlots(!showPlots)} type="button">{showPlots ? "Ocultar talhões" : "Editar talhões"}</button>
-              <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold" onClick={() => { setShowPlots(true); set({ plots: [...draft.plots, { nucleus: "", farm: "", plot: "", area: 0, variety: "", tech: "" }] }); }} type="button">+ Talhão</button>
+              <button aria-expanded={showPlots} className={smallButton} onClick={() => setShowPlots(!showPlots)} type="button">{showPlots ? "Ocultar talhões" : "Editar talhões"}</button>
+              <button className={smallButton} onClick={() => { setShowPlots(true); set({ plots: [...draft.plots, { nucleus: "", farm: "", plot: "", area: 0, variety: "", tech: "" }] }); }} type="button">+ Talhão</button>
               <span className="text-xs text-slate-500">Informe o código do talhão; núcleo, fazenda, área, variedade e tecnologia vêm da base.</span>
             </div>
             {covered.missing.length ? <p className="mt-1 text-xs text-amber-800">Não encontrados na base: {covered.missing.join(", ")}.</p> : null}
@@ -920,10 +1014,13 @@ function DesignEditor({ allGroups, busy, cultures, draft, families, onCancel, on
         ) : null}
       </section>
 
-      <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-4">
-        <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy || duplicates.length > 0} type="submit">{busy ? "Salvando…" : "Salvar"}</button>
-        <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" disabled={busy} onClick={onCancel} type="button">Cancelar</button>
-        <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" onClick={() => void exportBook([preview], `manejo-${slug(draft.culture)}-${slug(draft.name)}.xlsx`)} type="button">Exportar como está</button>
+      <div className="sticky bottom-0 z-20 -mx-5 -mb-5 grid gap-2 rounded-b-2xl border-t border-slate-200 bg-white/95 px-5 py-3 backdrop-blur">
+        {error ? <p className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{error}</p> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <button className={primaryButton} disabled={busy || duplicates.length > 0} type="submit">{busy ? "Salvando…" : "Salvar"}</button>
+          <button className={secondaryButton} disabled={busy} onClick={onCancel} type="button">Cancelar</button>
+          <span className="text-xs text-slate-500">{duplicates.length ? "Corrija o produto repetido para salvar." : dirty ? "Alterações não salvas." : "Nenhuma alteração."}</span>
+        </div>
       </div>
     </form>
   );
