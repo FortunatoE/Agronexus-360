@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useUnsavedEdits } from "@/lib/unsaved-edits";
 import { PlanningLog } from "@/components/planning-log";
 import {
   caldaText,
@@ -62,6 +63,8 @@ async function exportCatalog(catalog: AerialCatalog) {
 export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
   const [doc, setDoc] = useState<StoredDoc<AerialCatalog> | null | undefined>(undefined);
   const [draft, setDraft] = useState<StoredDoc<AerialCatalog> | null>(null);
+  // Cancelar e trocar de tela perguntam antes de descartar uma edição com alterações.
+  const { confirmDiscard } = useUnsavedEdits(draft, doc);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -209,7 +212,7 @@ export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
               <>
                 <button className="rounded-xl border border-emerald-700 px-4 py-2 text-sm font-bold text-emerald-800" onClick={addProduct} type="button">+ Produto</button>
                 <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => void save()} type="button">{busy ? "Salvando…" : "Salvar"}</button>
-                <button className={button} disabled={busy} onClick={() => { setDraft(null); setError(""); }} type="button">Cancelar</button>
+                <button className={button} disabled={busy} onClick={() => { if (!confirmDiscard()) return; setDraft(null); setError(""); }} type="button">Cancelar</button>
               </>
             ) : null}
           </div>

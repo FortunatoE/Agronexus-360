@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useUnsavedEdits } from "@/lib/unsaved-edits";
 import { PlanningLog } from "@/components/planning-log";
 import type { BasePlot, StoredPlotBase } from "@/lib/plot-base";
 import {
@@ -109,6 +110,8 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
   const info = moduleInfo[module];
   const [doc, setDoc] = useState<StoredDoc<PlotPlan> | null | undefined>(undefined);
   const [draft, setDraft] = useState<StoredDoc<PlotPlan> | null>(null);
+  // Cancelar e trocar de tela perguntam antes de descartar uma edição com alterações.
+  const { confirmDiscard } = useUnsavedEdits(draft, doc);
   const [plots, setPlots] = useState<BasePlot[] | null>(null);
   const [tab, setTab] = useState<Tab>("talhoes");
   const [error, setError] = useState("");
@@ -297,7 +300,7 @@ export function PlotPlanView({ module, isAdmin }: { module: PlotModule; isAdmin:
             {draft ? (
               <>
                 <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => void save()} type="button">{busy ? "Salvando…" : "Salvar"}</button>
-                <button className={button} disabled={busy} onClick={() => { setDraft(null); setError(""); }} type="button">Cancelar</button>
+                <button className={button} disabled={busy} onClick={() => { if (!confirmDiscard()) return; setDraft(null); setError(""); }} type="button">Cancelar</button>
               </>
             ) : null}
           </div>

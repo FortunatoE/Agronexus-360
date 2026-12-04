@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useUnsavedEdits } from "@/lib/unsaved-edits";
 import { PlanningLog } from "@/components/planning-log";
 import type { StoredPlotBase } from "@/lib/plot-base";
 import {
@@ -65,6 +66,8 @@ async function exportControl(balance: BalanceRow[], purchases: PurchaseLine[], c
 export function InputControlView({ isAdmin }: { isAdmin: boolean }) {
   const [doc, setDoc] = useState<StoredDoc<ControlDoc> | null | undefined>(undefined);
   const [draft, setDraft] = useState<StoredDoc<ControlDoc> | null>(null);
+  // Cancelar e trocar de tela perguntam antes de descartar uma edição com alterações.
+  const { confirmDiscard } = useUnsavedEdits(draft, doc);
   const [plans, setPlans] = useState<{ corretivos: PlotPlan | null; adubacao: PlotPlan | null } | null>(null);
   const [base, setBase] = useState<StoredPlotBase | null>(null);
   const [purchases, setPurchases] = useState<Purchases | null>(null);
@@ -228,7 +231,7 @@ export function InputControlView({ isAdmin }: { isAdmin: boolean }) {
             {draft ? (
               <>
                 <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => void save()} type="button">{busy ? "Salvando…" : "Salvar"}</button>
-                <button className={button} disabled={busy} onClick={() => { setDraft(null); setError(""); }} type="button">Cancelar</button>
+                <button className={button} disabled={busy} onClick={() => { if (!confirmDiscard()) return; setDraft(null); setError(""); }} type="button">Cancelar</button>
               </>
             ) : null}
           </div>

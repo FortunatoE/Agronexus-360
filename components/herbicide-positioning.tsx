@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useUnsavedEdits } from "@/lib/unsaved-edits";
 import {
   conditionLabels,
   copyPositioning,
@@ -84,6 +85,8 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
   const positioning = draft || design.positioning;
   const plan = useMemo(() => (positioning && base ? planPositioning(positioning, base) : []), [positioning, base]);
   const usage = useMemo(() => (positioning && base ? optionUsage(positioning, base) : new Map()), [positioning, base]);
+  // Cancelar e trocar de tela perguntam antes de descartar uma edição com alterações.
+  const { confirmDiscard } = useUnsavedEdits(draft, design.positioning);
 
   if (!positioning) return <p className="text-sm text-slate-500">Posicionamento sem etapas.</p>;
   if (!base) return <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">O posicionamento depende da base de talhões e variedades, que não está disponível.</p>;
@@ -170,7 +173,7 @@ export function HerbicidePositioning({ base, busy, design, focus, isAdmin, onSav
           {draft ? (
             <>
               <button className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => void onSave(draft).then((ok) => { if (ok) { setDraft(null); setDoseText({}); setCopyNotice(""); } })} type="button">{busy ? "Salvando…" : "Salvar"}</button>
-              <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" disabled={busy} onClick={() => { setDraft(null); setDoseText({}); }} type="button">Cancelar</button>
+              <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold" disabled={busy} onClick={() => { if (!confirmDiscard()) return; setDraft(null); setDoseText({}); }} type="button">Cancelar</button>
             </>
           ) : null}
         </div>

@@ -10,6 +10,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { confirmLeaveEdits } from "@/lib/unsaved-edits";
 import {
   buildCommercialClosingOverview,
   commercialFarmDeliveries,
@@ -3736,12 +3737,21 @@ function mergePlanningSchedules<T extends MergeableSchedule>(list: T[]): T | und
 }
 
 export default function Home() {
-  const [active, setActive] = useState(
+  const [active, setActiveView] = useState(
     () =>
       (typeof window !== "undefined" &&
         viewFromHash(window.location.hash, nav.map(([label]) => label))) ||
       "Visão geral",
   );
+  // Trocar de tela desmonta a atual: com edição não salva, pergunta antes (o rascunho se perderia).
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+  const setActive = (next: string) => {
+    if (next !== activeRef.current && !confirmLeaveEdits()) return;
+    setActiveView(next);
+  };
   useDialogKeyboard();
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -3758,10 +3768,15 @@ export default function Home() {
     window.history[window.location.hash ? "pushState" : "replaceState"](null, "", target);
   }, [active]);
   useEffect(() => {
-    const syncView = () =>
-      setActive(
-        viewFromHash(window.location.hash, nav.map(([label]) => label)) || "Visão geral",
-      );
+    const syncView = () => {
+      const next = viewFromHash(window.location.hash, nav.map(([label]) => label)) || "Visão geral";
+      // Voltar do navegador com edição não salva: se a pessoa desistir, o endereço volta para a tela atual.
+      if (next !== activeRef.current && !confirmLeaveEdits()) {
+        window.history.pushState(null, "", viewHash(activeRef.current));
+        return;
+      }
+      setActiveView(next);
+    };
     window.addEventListener("popstate", syncView);
     window.addEventListener("hashchange", syncView);
     return () => {

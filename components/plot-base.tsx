@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useUnsavedEdits } from "@/lib/unsaved-edits";
 import { PlanningLog } from "@/components/planning-log";
 import { SeedPlanView } from "@/components/seed-plan";
 import { analyzeQuotes, closingMetrics, closingSummary, leftoverEstimate, normalizeOwnSeed, normalizePackaging, normalizeSpacing, seedDistribution } from "@/lib/seed-plan";
@@ -83,6 +84,8 @@ async function exportBase(base: PlotBase) {
 export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   const [base, setBase] = useState<StoredPlotBase | null | undefined>(undefined);
   const [draft, setDraft] = useState<StoredPlotBase | null>(null);
+  // Cancelar e trocar de tela perguntam antes de descartar uma edição com alterações.
+  const { confirmDiscard } = useUnsavedEdits(draft, base);
   const [tab, setTab] = useState<Tab>("talhoes");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -272,7 +275,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
             {draft ? (
               <>
                 <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60" disabled={busy} onClick={() => void save()} type="button">{busy ? "Salvando…" : "Salvar"}</button>
-                <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" disabled={busy} onClick={() => { setDraft(null); setError(""); }} type="button">Cancelar</button>
+                <button className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold" disabled={busy} onClick={() => { if (!confirmDiscard()) return; setDraft(null); setError(""); }} type="button">Cancelar</button>
               </>
             ) : null}
           </div>
