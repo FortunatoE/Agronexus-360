@@ -1,7 +1,7 @@
 "use client";
 
 import { clsx as cn } from "clsx";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 // Calendário de aplicações em tabela mensal, no formato do calendário geral de
@@ -57,11 +57,14 @@ export function ApplicationMaterialCalendar({ groups, missingDates }: { groups: 
   const start = period?.start ?? currentMonth;
   const end = period?.end ?? addMonths(currentMonth, 11);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // Mês clicado no cabeçalho: mostra só os materiais com volume planejado nesse mês.
+  const [onlyMonth, setOnlyMonth] = useState("");
   const options = monthRange(
     [plannedMonths[0] ?? currentMonth, start].sort()[0],
     [plannedMonths.at(-1) ?? end, end, addMonths(currentMonth, 11)].sort().at(-1) as string,
   );
   const months = useMemo(() => monthRange(start, end), [start, end]);
+  const focusMonth = months.includes(onlyMonth) ? onlyMonth : "";
   const rows = useMemo(
     () =>
       groups
@@ -70,9 +73,9 @@ export function ApplicationMaterialCalendar({ groups, missingDates }: { groups: 
           const total = monthly.reduce((sum, value) => sum + value, 0);
           return { group, monthly, total, balance: group.stock - total };
         })
-        .filter((row) => row.total > 0)
+        .filter((row) => row.total > 0 && (!focusMonth || (row.group.planned[focusMonth] ?? 0) > 0))
         .sort((a, b) => a.group.material.localeCompare(b.group.material, "pt-BR")),
-    [groups, months],
+    [groups, months, focusMonth],
   );
   const updatePeriod = (field: "start" | "end", value: string) =>
     setPeriod(field === "start" ? { start: value, end: value > end ? value : end } : { start: value < start ? value : start, end: value });
@@ -82,7 +85,13 @@ export function ApplicationMaterialCalendar({ groups, missingDates }: { groups: 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h3 className="text-base font-bold" id="application-material-calendar">Calendário de aplicações por material</h3>
-          <p className="text-xs text-slate-500">Volume planejado por mês da aplicação, em equivalente ao material padrão. Abra a linha para ver os materiais em estoque que atendem o material padrão.</p>
+          <p className="text-xs text-slate-500">Volume planejado por mês da aplicação, em equivalente ao material padrão. Abra a linha para ver os materiais em estoque que atendem o material padrão. Clique em um mês para ver só os materiais aplicados nele.</p>
+          {focusMonth ? (
+            <button className="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-full border border-emerald-600 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100" onClick={() => setOnlyMonth("")} type="button">
+              Só com aplicação em {formatMonth(focusMonth)} · {rows.length} material(is)
+              <X aria-label="Mostrar todos os meses" className="size-3.5" />
+            </button>
+          ) : null}
         </div>
         <div aria-label="Período" className="flex flex-wrap gap-2" role="group">
           {([["start", "De", start], ["end", "Até", end]] as const).map(([field, label, value]) => (
@@ -101,7 +110,22 @@ export function ApplicationMaterialCalendar({ groups, missingDates }: { groups: 
             <tr className="bg-slate-50">
               <th className={identityColumn} scope="col">Material planejado (padrão) - Ativo / material em estoque</th>
               <th className={cn(volumeColumn, "border-r border-r-slate-200")} scope="col">Estoque atual</th>
-              {months.map((month) => <th className={volumeColumn} key={month} scope="col">{formatMonth(month)}</th>)}
+              {months.map((month) => {
+                const active = month === focusMonth;
+                return (
+                  <th className={cn(volumeColumn, "p-0", active && "bg-emerald-100")} key={month} scope="col">
+                    <button
+                      aria-pressed={active}
+                      className={cn("flex min-h-9 w-full items-center justify-end gap-1 px-2 py-2 hover:bg-emerald-50 hover:text-emerald-900", active && "font-bold text-emerald-900 underline decoration-2 underline-offset-4")}
+                      onClick={() => setOnlyMonth(active ? "" : month)}
+                      title={active ? "Mostrar todos os materiais" : `Mostrar só materiais com aplicação em ${formatMonth(month)}`}
+                      type="button"
+                    >
+                      {formatMonth(month)}
+                    </button>
+                  </th>
+                );
+              })}
               <th className={cn(volumeColumn, "border-l-slate-200")} scope="col">Total do período</th>
               <th className={volumeColumn} scope="col">Saldo após período</th>
             </tr>
@@ -119,7 +143,7 @@ export function ApplicationMaterialCalendar({ groups, missingDates }: { groups: 
                     </button>
                   </th>
                   <td className={cn(volumeColumn, "border-r border-r-slate-200")}><Amount value={group.stock} strong /></td>
-                  {monthly.map((value, index) => <td className={cn(volumeColumn, value && "bg-emerald-50 text-emerald-900")} key={months[index]}><Amount value={value} strong /></td>)}
+                  {monthly.map((value, index) => <td className={cn(volumeColumn, value && "bg-emerald-50 text-emerald-900", months[index] === focusMonth && "bg-emerald-100")} key={months[index]}><Amount value={value} strong /></td>)}
                   <td className={cn(volumeColumn, "border-l-slate-200")}><Amount value={total} strong /></td>
                   <td className={volumeColumn}><Amount value={balance} strong /></td>
                 </tr>
@@ -148,7 +172,7 @@ export function ApplicationMaterialCalendar({ groups, missingDates }: { groups: 
           {!rows.length ? (
             <tbody>
               <tr>
-                <td className="sticky left-0 px-2.5 py-5 text-slate-500">Sem aplicações planejadas no período e filtros.</td>
+                <td className="sticky left-0 px-2.5 py-5 text-slate-500">{focusMonth ? `Sem aplicações planejadas em ${formatMonth(focusMonth)} com os filtros atuais.` : "Sem aplicações planejadas no período e filtros."}</td>
                 <td aria-hidden="true" colSpan={months.length + 3} />
               </tr>
             </tbody>
