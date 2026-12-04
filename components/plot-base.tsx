@@ -7,6 +7,7 @@ import { SeedPlanView } from "@/components/seed-plan";
 import { analyzeQuotes, closingMetrics, closingSummary, leftoverEstimate, normalizeOwnSeed, normalizePackaging, normalizeSpacing, seedDistribution } from "@/lib/seed-plan";
 import {
   commonValue,
+  divisionRoot,
   findVariety,
   groupDivisions,
   plotColumns,
@@ -204,12 +205,21 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
-  const setPlot = (id: string, changes: Partial<BasePlot>) => draft && setDraft({ ...draft, plots: draft.plots.map((plot) => (plot.id === id ? { ...plot, ...changes } : plot)) });
+  // Altera um ou mais talhões de uma vez (a linha do talhão dividido altera todas as divisões).
+  const setPlots = (ids: string[], changes: Partial<BasePlot>) => draft && setDraft({ ...draft, plots: draft.plots.map((plot) => (ids.includes(plot.id) ? { ...plot, ...changes } : plot)) });
   // Ao escolher uma variedade do catálogo, preenche tecnologia, STS e sementes por metro.
-  const chooseVariety = (plot: BasePlot, field: "soy" | "safrinha", name: string) => {
-    const variety = draft ? findVariety(draft.varieties, name) : undefined;
-    if (field === "soy") setPlot(plot.id, { soy: name, ...(variety ? { soyTech: variety.tech || plot.soyTech, sts: variety.sts ?? plot.sts, seedsPerMeter: variety.seedsPerMeter ?? plot.seedsPerMeter } : {}) });
-    else setPlot(plot.id, { safrinha: name, ...(variety ? { safrinhaTech: variety.tech || plot.safrinhaTech, population: variety.seedsPerMeter ?? plot.population } : {}) });
+  const chooseVariety = (targets: BasePlot[], field: "soy" | "safrinha", name: string) => {
+    if (!draft) return;
+    const variety = findVariety(draft.varieties, name);
+    const ids = new Set(targets.map((plot) => plot.id));
+    setDraft({
+      ...draft,
+      plots: draft.plots.map((plot) => {
+        if (!ids.has(plot.id)) return plot;
+        if (field === "soy") return { ...plot, soy: name, ...(variety ? { soyTech: variety.tech || plot.soyTech, sts: variety.sts ?? plot.sts, seedsPerMeter: variety.seedsPerMeter ?? plot.seedsPerMeter } : {}) };
+        return { ...plot, safrinha: name, ...(variety ? { safrinhaTech: variety.tech || plot.safrinhaTech, population: variety.seedsPerMeter ?? plot.population } : {}) };
+      }),
+    });
   };
   const setVariety = (index: number, changes: Partial<BaseVariety>) => draft && setDraft({ ...draft, varieties: draft.varieties.map((variety, i) => (i === index ? { ...variety, ...changes } : variety)) });
   const addPlot = () => {
@@ -219,25 +229,36 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
     setSearch("");
   };
 
-  const cell = (plot: BasePlot, column: (typeof plotColumns)[number]) => {
-    if (!draft) return display(plot, column);
-    const value = plot[column.key];
+  // Campo de uma coluna para um talhão ou, na linha do talhão dividido, para todas as divisões juntas.
+  // Quando as divisões diferem, o campo fica vazio com "vários"; o que for preenchido vale para todas.
+  const editor = (targets: BasePlot[], column: (typeof plotColumns)[number]) => {
+    const first = targets[0];
+    const whole = targets.length > 1;
+    const ids = targets.map((plot) => plot.id);
+    const common = whole ? commonValue(targets, column.key) : first[column.key];
+    const mixed = common === undefined;
+    const label = `${column.label} ${whole ? `${groupRootOf(first)} (todas as divisões)` : first.plot}`;
+    const placeholder = mixed ? "vários" : undefined;
+    const apply = (changes: Partial<BasePlot>) => setPlots(ids, changes);
     if (column.key === "soy" || column.key === "safrinha") {
-      return <input aria-label={`${column.label} ${plot.plot}`} className={input} list={`variedades-${cultureOfSystem(column.key, plot) || "todas"}`} onChange={(event) => chooseVariety(plot, column.key as "soy" | "safrinha", event.target.value)} value={value as string} />;
+      return <input aria-label={label} className={input} list={`variedades-${cultureOfSystem(column.key, first) || "todas"}`} onChange={(event) => chooseVariety(targets, column.key as "soy" | "safrinha", event.target.value)} placeholder={placeholder} value={mixed ? "" : (common as string)} />;
     }
     if (column.kind === "bool") {
       return (
-        <select aria-label={`${column.label} ${plot.plot}`} className={input} onChange={(event) => setPlot(plot.id, { [column.key]: event.target.value === "" ? null : event.target.value === "sim" } as Partial<BasePlot>)} value={value === null ? "" : value ? "sim" : "nao"}>
+        <select aria-label={label} className={input} onChange={(event) => apply({ [column.key]: event.target.value === "" ? null : event.target.value === "sim" } as Partial<BasePlot>)} value={mixed ? "varios" : common === null ? "" : common ? "sim" : "nao"}>
+          {mixed ? <option disabled value="varios">vários</option> : null}
           {column.key === "sts" ? <option value="">—</option> : null}
           <option value="sim">Sim</option>
           <option value="nao">Não</option>
         </select>
       );
     }
-    if (column.kind === "date") return <input aria-label={`${column.label} ${plot.plot}`} className={input} onChange={(event) => setPlot(plot.id, { [column.key]: event.target.value } as Partial<BasePlot>)} type="date" value={value as string} />;
-    if (column.kind === "number") return <input aria-label={`${column.label} ${plot.plot}`} className={`${input} text-right`} inputMode="decimal" onChange={(event) => setPlot(plot.id, { [column.key]: column.key === "area" ? numberOrNull(event.target.value) ?? 0 : numberOrNull(event.target.value) } as Partial<BasePlot>)} value={value === null || value === undefined || value === 0 ? "" : String(value).replace(".", ",")} />;
-    return <input aria-label={`${column.label} ${plot.plot}`} className={input} list={column.key === "system" ? "sistemas" : column.key === "nucleus" || column.key === "nucleusBJ" ? "nucleos" : column.key === "soyManejo" ? "manejos-soja" : undefined} onChange={(event) => setPlot(plot.id, { [column.key]: event.target.value } as Partial<BasePlot>)} value={value as string} />;
+    if (column.kind === "date") return <input aria-label={label} className={input} onChange={(event) => apply({ [column.key]: event.target.value } as Partial<BasePlot>)} title={placeholder} type="date" value={mixed ? "" : (common as string)} />;
+    if (column.kind === "number") return <input aria-label={label} className={`${input} text-right`} inputMode="decimal" onChange={(event) => apply({ [column.key]: column.key === "area" ? numberOrNull(event.target.value) ?? 0 : numberOrNull(event.target.value) } as Partial<BasePlot>)} placeholder={placeholder} value={mixed || common === null || common === 0 ? "" : String(common).replace(".", ",")} />;
+    return <input aria-label={label} className={input} list={column.key === "system" ? "sistemas" : column.key === "nucleus" || column.key === "nucleusBJ" ? "nucleos" : column.key === "soyManejo" ? "manejos-soja" : undefined} onChange={(event) => apply({ [column.key]: event.target.value } as Partial<BasePlot>)} placeholder={placeholder} value={mixed ? "" : (common as string)} />;
   };
+  const groupRootOf = (plot: BasePlot) => divisionRoot(plot.plot);
+  const cell = (plot: BasePlot, column: (typeof plotColumns)[number]) => (draft ? editor([plot], column) : display(plot, column));
 
   const summaryCell = (list: BasePlot[], column: (typeof plotColumns)[number]) => {
     if (column.key === "area") return decimal.format(list.reduce((sum, plot) => sum + plot.area, 0));
@@ -351,6 +372,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
                 ) : null}
                 <span className="ml-auto pb-1.5 text-sm text-slate-600">{groups.length} talhões · {visible.length} registros{divided.length ? ` (${divided.length} divididos)` : ""} · {whole.format(totalArea)} ha</span>
               </div>
+              {draft && divided.length ? <p className="mt-2 text-xs text-slate-600">Na linha de um talhão dividido, o que você preencher vale para todas as divisões; “vários” indica valores diferentes entre elas. Para diferenciar, abra as divisões e edite cada uma.</p> : null}
               <div className="mt-3 max-h-[640px] overflow-auto rounded-xl border border-slate-200">
                 <table className="text-xs">
                   <thead className="sticky top-0 z-20 text-[11px] uppercase text-slate-600">
@@ -378,16 +400,16 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
                       if (group.plots.length === 1) return row(group.plots[0]);
                       const open = expanded.has(group.root);
                       return [
-                        <tr className="bg-emerald-50/40" key={`grupo-${group.root}`}>
+                        <tr className="bg-emerald-50/40" key={`grupo-${group.root}`} title={draft ? "O que for preenchido nesta linha vale para todas as divisões" : undefined}>
                           {columns.map((column) => (
-                            <td className={`whitespace-nowrap px-2 py-1 ${column.kind === "number" ? "text-right tabular-nums" : ""} ${column.key === "plot" ? "sticky left-0 z-10 bg-emerald-50 font-semibold" : ""}`} key={column.key}>
+                            <td className={`${draft && column.key !== "plot" && column.key !== "area" ? `${widths[column.key] || "w-16"} px-1 py-0.5` : "whitespace-nowrap px-2 py-1"} ${column.kind === "number" ? "text-right tabular-nums" : ""} ${column.key === "plot" ? "sticky left-0 z-10 bg-emerald-50 font-semibold" : ""}`} key={column.key}>
                               {column.key === "plot" ? (
                                 <button aria-expanded={open} aria-label={`${open ? "Ocultar" : "Ver"} divisões de ${group.root}`} className="inline-flex items-center gap-1.5 text-left" onClick={() => toggleExpanded(group.root)} type="button">
                                   <span className="grid h-4 w-4 place-items-center rounded border border-emerald-700 text-[11px] leading-none text-emerald-800">{open ? "−" : "+"}</span>
                                   {group.root}
                                   <span className="text-[10px] font-normal text-slate-500">{group.plots.length} divisões</span>
                                 </button>
-                              ) : summaryCell(group.plots, column)}
+                              ) : draft && column.key !== "area" ? editor(group.plots, column) : summaryCell(group.plots, column)}
                             </td>
                           ))}
                           {draft ? <td className="bg-emerald-50/40" /> : null}
