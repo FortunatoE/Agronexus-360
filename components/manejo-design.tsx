@@ -679,7 +679,7 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
                   <th className="min-w-[84px] px-2 py-2 text-center align-bottom font-semibold" key={application.key} scope="col">
                     {application.label}
                     {application.timing ? <span className="block font-normal text-slate-500">{application.timing}</span> : null}
-                    {units.length > 1 ? <span className="block font-normal text-slate-400">{application.unit}</span> : null}
+                    {units.length > 1 ? <span className="block font-normal text-slate-600">{application.unit}</span> : null}
                   </th>
                 ))}
               </tr>
@@ -1053,6 +1053,8 @@ function CoveragePanel({ culture, gaps, missingFamilies }: { culture: string; ga
         {[...gaps].sort((a, b) => orderOf(familyOrder, a.family) - orderOf(familyOrder, b.family)).map((gap) => {
           const missingArea = Math.round((gap.total.area - gap.covered.area) * 100) / 100;
           const complete = !gap.missing.length;
+          // Parte da área da cultura já coberta por algum manejo da família (motiva a fechar o que falta).
+          const percent = complete ? 100 : gap.total.area > 0 ? Math.min(99, Math.floor((gap.covered.area / gap.total.area) * 100)) : 0;
           return (
             <button
               aria-expanded={open === gap.family}
@@ -1063,7 +1065,11 @@ function CoveragePanel({ culture, gaps, missingFamilies }: { culture: string; ga
               type="button"
             >
               <strong className="block">{familyLabel(gap.family)}</strong>
-              {complete ? `Todos os ${gap.total.plots} talhões cobertos` : `${gap.missing.length} talhão(ões) sem manejo · ${whole.format(missingArea)} ha · ${gap.byVariety.length} variedade(s)`}
+              <span className="block">{complete ? `Todos os ${gap.total.plots} talhões cobertos` : `${percent}% da área coberta · faltam ${gap.missing.length} talhão(ões), ${whole.format(missingArea)} ha`}</span>
+              <span aria-hidden="true" className="mt-1.5 block h-1.5 w-full min-w-40 overflow-hidden rounded-full bg-white">
+                <span className={`block h-full rounded-full ${complete ? "bg-emerald-600" : "bg-amber-500"}`} style={{ width: `${percent}%` }} />
+              </span>
+              {!complete ? <span className="mt-1 block text-amber-900">{gap.byVariety.length} variedade(s) · ver quais</span> : null}
             </button>
           );
         })}
