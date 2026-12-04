@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useUnsavedEdits } from "@/lib/unsaved-edits";
+import { ExportBar } from "@/components/export-bar";
+import type { SummarySheet } from "@/lib/plot-summary";
 import { PlanningLog } from "@/components/planning-log";
 import {
   caldaText,
@@ -60,6 +62,82 @@ async function exportCatalog(catalog: AerialCatalog) {
   XLSX.writeFile(book, "produtos-aplicacao-aerea.xlsx");
 }
 
+const yesNo = (value: boolean | null | undefined) => (value === true ? "SIM" : value === false ? "NÃO" : "—");
+const byName = (a: AerialProduct, b: AerialProduct) => a.name.localeCompare(b.name, "pt-BR");
+
+function activeSheet(products: AerialProduct[]): SummarySheet {
+  const groups = groupByActive(products);
+  return {
+    title: "Por ingrediente ativo",
+    note: "SIM: ao menos um produto do grupo é liberado para a cultura. Calda do menor ao maior volume entre eles.",
+    columns: ["Ingrediente ativo", "Produtos", "Classe", ...cultures, "Calda (L/ha)"],
+    kinds: ["text", "text", "text", ...cultures.map(() => "text" as const), "text"],
+    rows: groups.map((group) => [
+      group.active || "Sem ingrediente ativo",
+      group.products.map((p) => p.name).join(", "),
+      group.classes.join(", "),
+      ...cultures.map((item) => (group.allowed[item] ? "SIM" : group.products.some((p) => p.cultures[item] === false) ? "NÃO" : "—")),
+      caldaText(group.caldaMin, group.caldaMax) || "—",
+    ]),
+  };
+}
+
+function productSheet(products: AerialProduct[]): SummarySheet {
+  return {
+    title: "Por produto",
+    columns: ["Produto", "Ingrediente ativo", "Classe", "Form.", ...cultures, "Calda (L/ha)", "Observações"],
+    kinds: ["text", "text", "text", "text", ...cultures.map(() => "text" as const), "text", "text"],
+    rows: [...products].sort(byName).map((p) => [p.name, p.active || "—", p.className, p.formulation, ...cultures.map((item) => yesNo(p.cultures[item])), caldaText(p.caldaMin, p.caldaMax) || "—", p.notes]),
+  };
+}
+
+// Uma tabela por cultura só com os produtos liberados — a mais útil para mandar no grupo.
+function cultureSheets(products: AerialProduct[], only: "" | Culture): SummarySheet[] {
+  return (only ? [only] : [...cultures]).map((item) => ({
+    title: `Liberados para ${item}`,
+    columns: ["Produto", "Ingrediente ativo", "Classe", "Calda (L/ha)"],
+    kinds: ["text", "text", "text", "text"],
+    rows: products.filter((p) => p.cultures[item] === true).sort(byName).map((p) => [p.name, p.active || "—", p.className, caldaText(p.caldaMin, p.caldaMax) || "—"]),
+  }));
+}
+
+type ShareView = "cultura" | "ativo" | "produto";
+const shareViews: [ShareView, string][] = [["cultura", "Liberados por cultura"], ["ativo", "Por ingrediente ativo"], ["produto", "Por produto"]];
+
+// Exporta o catálogo (com os filtros da tela) em imagem, PDF ou Excel para repassar no WhatsApp.
+function AerialShare({ culture, filters, onFullExcel, products }: { culture: "" | Culture; filters: string; onFullExcel: () => void; products: AerialProduct[] }) {
+  const [views, setViews] = useState<ShareView[]>(["cultura"]);
+  const sheets = useMemo(() => [
+    ...(views.includes("cultura") ? cultureSheets(products, culture) : []),
+    ...(views.includes("ativo") ? [activeSheet(products)] : []),
+    ...(views.includes("produto") ? [productSheet(products)] : []),
+  ].filter((sheet) => sheet.rows.length), [culture, products, views]);
+  const chip = (on: boolean) => `flex min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-sm font-semibold ${on ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-300 text-slate-600"}`;
+  const title = filters ? `Produtos para aplicação aérea · ${filters}` : "Produtos para aplicação aérea";
+  return (
+    <section className="space-y-3 rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm" aria-label="Exportar produtos aéreos">
+      <div>
+        <h3 className="text-sm font-bold text-emerald-950">Exportar produtos aéreos</h3>
+        <p className="text-xs text-slate-500">Usa os filtros da tabela abaixo{filters ? ` (${filters})` : " (todos os produtos)"}: {products.length} produto(s).</p>
+      </div>
+      <fieldset className="flex flex-wrap gap-2">
+        <legend className="mb-1 text-xs font-semibold uppercase text-slate-500">Visões (uma ou mais)</legend>
+        {shareViews.map(([key, label]) => (
+          <label className={chip(views.includes(key))} key={key}>
+            <input checked={views.includes(key)} className="accent-emerald-700" onChange={() => setViews(views.includes(key) ? views.filter((item) => item !== key) : [...views, key])} type="checkbox" />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      {!products.length ? <p className="rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-500">Nenhum produto com os filtros atuais.</p> : null}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+        <ExportBar label={`Baixar ${sheets.length} tabela(s)`} sheets={sheets} title={title} />
+        <button className="min-h-9 text-sm font-semibold text-slate-600 underline" onClick={onFullExcel} type="button">Planilha completa (Excel)</button>
+      </div>
+    </section>
+  );
+}
+
 export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
   const [doc, setDoc] = useState<StoredDoc<AerialCatalog> | null | undefined>(undefined);
   const [draft, setDraft] = useState<StoredDoc<AerialCatalog> | null>(null);
@@ -69,6 +147,7 @@ export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [showLog, setShowLog] = useState(false);
+  const [showShare, setShowShare] = useState(false);
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [view, setView] = useState<View>("ativo");
   const [search, setSearch] = useState("");
@@ -204,7 +283,7 @@ export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
             {doc ? <p className="mt-1 text-xs text-slate-500">{doc.products.length} produtos · {sharedActive} ingrediente(s) ativo(s) com mais de um produto{withoutActive ? ` · ${withoutActive} sem ingrediente ativo` : ""} · versão {doc.revision} · {doc.updatedBy}{doc.updatedAt ? ` em ${dateTime.format(new Date(doc.updatedAt))}` : ""}</p> : null}
           </div>
           <div className="flex flex-wrap gap-2">
-            {current ? <button className={button} onClick={() => void exportCatalog(current)} type="button">Exportar Excel</button> : null}
+            {current ? <button aria-expanded={showShare} className={button} onClick={() => setShowShare(!showShare)} type="button">{showShare ? "Fechar exportar" : "Exportar / WhatsApp"}</button> : null}
             {doc ? <button aria-expanded={Boolean(versions)} className={button} onClick={() => void toggleVersions()} type="button">{versions ? "Ocultar versões" : "Versões"}</button> : null}
             <button aria-expanded={showLog} className={button} onClick={() => setShowLog(!showLog)} type="button">Histórico de alterações</button>
             {isAdmin && doc && !draft ? <button className="rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white" onClick={() => { setDraft(structuredClone(doc)); setNotice(""); }} type="button">Editar</button> : null}
@@ -230,6 +309,14 @@ export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
           </ul>
         ) : null}
       </section>
+      {showShare && current ? (
+        <AerialShare
+          culture={culture}
+          filters={[className && `classe ${className}`, culture && `liberados para ${culture}`, search.trim() && `busca "${search.trim()}"`].filter(Boolean).join(" · ")}
+          onFullExcel={() => void exportCatalog(current)}
+          products={shown}
+        />
+      ) : null}
       {showLog ? <PlanningLog initialSource="planejamento" onClose={() => setShowLog(false)} /> : null}
 
       {doc === null ? <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">O catálogo de produtos aéreos ainda não foi carregado.</section> : null}
