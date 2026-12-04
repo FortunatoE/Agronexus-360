@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useUnsavedEdits } from "@/lib/unsaved-edits";
 import { PlanningLog } from "@/components/planning-log";
 import { SeedPlanView } from "@/components/seed-plan";
+import { cultureSheet, formatCell, seedBESheet, varietySheet, type SummarySheet } from "@/lib/plot-summary";
+import { canShareFiles, exportExcel, exportImage, exportPdf, shareImage } from "@/lib/summary-export";
 import { analyzeQuotes, closingMetrics, closingSummary, leftoverEstimate, normalizeOwnSeed, normalizePackaging, normalizeSpacing, seedDistribution } from "@/lib/seed-plan";
 import {
   commonValue,
@@ -108,7 +110,6 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
     }
   });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [showSeedBE, setShowSeedBE] = useState(false);
   const [safrinhaCrop, setSafrinhaCrop] = useState("");
   const [versions, setVersions] = useState<Version[] | null>(null);
   const newPlots = useRef(0);
@@ -425,49 +426,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
           ) : null}
 
           {tab === "resumo" ? (
-            <div className="grid gap-4 lg:grid-cols-2">
-              {([["Soja por variedade", (plot: BasePlot) => plot.soy], ["Soja por tecnologia", (plot: BasePlot) => plot.soyTech], ["Safrinha por variedade", (plot: BasePlot) => plot.safrinha], ["Sistemas", (plot: BasePlot) => plot.system], ["Núcleos", (plot: BasePlot) => plot.nucleus], ["Safrinha por tecnologia", (plot: BasePlot) => plot.safrinhaTech]] as [string, (plot: BasePlot) => string][]).map(([title, pick]) => {
-                const isSafrinha = title.startsWith("Safrinha");
-                const source = isSafrinha && safrinhaCrop ? plots.filter((plot) => safrinhaCropOf(plot) === safrinhaCrop) : plots;
-                const rows = summarize(source, pick);
-                const total = rows.reduce((sum, row) => sum + row.area, 0);
-                return (
-                  <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" key={title}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-sm font-semibold">{title}</h3>
-                      {isSafrinha ? (
-                        <label className="flex items-center gap-1.5 text-xs text-slate-600">
-                          Cultura da safrinha
-                          <select className="rounded-md border border-slate-300 px-1.5 py-0.5" onChange={(event) => setSafrinhaCrop(event.target.value)} value={safrinhaCrop}>
-                            <option value="">Todas</option>
-                            {[...new Set(plots.map(safrinhaCropOf))].filter(Boolean).sort().map((crop) => <option key={crop}>{crop}</option>)}
-                          </select>
-                        </label>
-                      ) : null}
-                    </div>
-                    <table className="mt-2 w-full text-sm">
-                      <thead className="text-xs uppercase text-slate-500"><tr><th className="py-1 text-left">Item</th><th className="py-1 text-right">Área (ha)</th><th className="py-1 text-right">%</th><th className="py-1 text-right">Talhões</th></tr></thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {rows.map((row) => (
-                          <tr key={row.label}>
-                            <td className="py-1">{row.label}<span className="block text-[11px] text-slate-500">{row.nuclei.join(", ")}</span></td>
-                            <td className="py-1 text-right tabular-nums">{whole.format(row.area)}</td>
-                            <td className="py-1 text-right tabular-nums">{total ? decimal.format((row.area / total) * 100) : "—"}</td>
-                            <td className="py-1 text-right tabular-nums">{row.plots}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    {title === "Soja por tecnologia" ? (
-                      <div className="mt-3 border-t border-slate-100 pt-2">
-                        <button aria-expanded={showSeedBE} className="text-sm font-semibold text-emerald-800" onClick={() => setShowSeedBE(!showSeedBE)} type="button">{showSeedBE ? "Ocultar % de SEM. BE" : "Ver % de SEM. BE"}</button>
-                        {showSeedBE ? <SeedBETable plots={plots} /> : null}
-                      </div>
-                    ) : null}
-                  </section>
-                );
-              })}
-            </div>
+            <SummaryPanel plots={plots} safrinhaCrop={safrinhaCrop} season={current.season} setSafrinhaCrop={setSafrinhaCrop} />
           ) : null}
 
           {tab === "catalogo" ? (
@@ -523,49 +482,96 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-// SEM. BE (semente própria): só nas áreas de algodão (sistema com ALGODÃO), como na planilha
-// de variedades; agrupado pela tecnologia do algodão (TEC3) ou da soja (TEC2).
-function SeedBETable({ plots }: { plots: BasePlot[] }) {
-  const [by, setBy] = useState<"safrinhaTech" | "soyTech">("safrinhaTech");
-  const cotton = plots.filter((plot) => /ALGOD/i.test(plot.system));
-  const cottonArea = cotton.reduce((sum, plot) => sum + plot.area, 0);
-  const techs = summarize(cotton, (plot) => plot[by]).map((row) => row.label);
-  const lines = [...techs, "Total"].map((tech) => {
-    const list = tech === "Total" ? cotton : cotton.filter((plot) => (plot[by] || "—") === tech);
-    const yes = list.filter((plot) => plot.ownSeed).reduce((sum, plot) => sum + plot.area, 0);
-    const total = list.reduce((sum, plot) => sum + plot.area, 0);
-    return { tech, yes, no: total - yes, total };
-  });
-  const percent = (part: number, whole: number) => (whole ? `${decimal.format((part / whole) * 100)}%` : "—");
+type SummaryView = "soja" | "safrinha" | "cultura" | "sembe";
+const summaryViews: [SummaryView, string][] = [["soja", "Soja"], ["safrinha", "Safrinha"], ["cultura", "Cultura"], ["sembe", "SEM. BE do algodão"]];
+
+// Resumo: escolhe uma ou mais visões e baixa em Excel, PDF ou imagem (para repassar no WhatsApp).
+function SummaryPanel({ plots, safrinhaCrop, season, setSafrinhaCrop }: { plots: BasePlot[]; safrinhaCrop: string; season: string; setSafrinhaCrop: (crop: string) => void }) {
+  const [views, setViews] = useState<SummaryView[]>(["soja", "safrinha", "cultura"]);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const crops = useMemo(() => [...new Set(plots.map(safrinhaCropOf))].filter(Boolean).sort(), [plots]);
+  const sheets = useMemo(() => {
+    const safrinhaPlots = safrinhaCrop ? plots.filter((plot) => safrinhaCropOf(plot) === safrinhaCrop) : plots;
+    const build: Record<SummaryView, () => SummarySheet> = {
+      soja: () => varietySheet(`Soja ${season}`, plots, (plot) => plot.soy, (plot) => plot.soyTech),
+      safrinha: () => varietySheet(`Safrinha ${season}${safrinhaCrop ? ` · ${safrinhaCrop}` : ""}`, safrinhaPlots, (plot) => plot.safrinha, (plot) => plot.safrinhaTech),
+      cultura: () => cultureSheet(plots),
+      sembe: () => seedBESheet(plots),
+    };
+    return summaryViews.filter(([key]) => views.includes(key)).map(([key]) => build[key]());
+  }, [plots, safrinhaCrop, season, views]);
+  const title = `Resumo talhões e variedades · ${season}`;
+  const toggle = (key: SummaryView) => setViews((list) => (list.includes(key) ? list.filter((item) => item !== key) : [...list, key]));
+  const run = async (label: string, action: () => Promise<void>) => {
+    setBusy(label);
+    setError("");
+    try { await action(); } catch (failure) { if ((failure as Error)?.name !== "AbortError") setError((failure as Error)?.message || "Não foi possível exportar."); } finally { setBusy(""); }
+  };
+  const share = canShareFiles();
+  const exportButton = "min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50";
   return (
-    <div className="mt-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-        <span>Somente áreas de algodão: {whole.format(cottonArea)} ha.</span>
-        <label className="flex items-center gap-1.5">
-          Agrupar por
-          <select className="rounded-md border border-slate-300 px-1.5 py-0.5" onChange={(event) => setBy(event.target.value as "safrinhaTech" | "soyTech")} value={by}>
-            <option value="safrinhaTech">tecnologia do algodão (TEC3)</option>
-            <option value="soyTech">tecnologia da soja (TEC2)</option>
-          </select>
-        </label>
-      </div>
-      <table className="mt-2 w-full text-sm" aria-label="SEM. BE por tecnologia">
-        <thead className="text-xs uppercase text-slate-500">
-          <tr><th className="py-1 text-left">Tecnologia</th><th className="py-1 text-right">Sim (ha)</th><th className="py-1 text-right">% Sim</th><th className="py-1 text-right">Não (ha)</th><th className="py-1 text-right">% Não</th><th className="py-1 text-right">% do algodão</th></tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {lines.map((line) => (
-            <tr className={line.tech === "Total" ? "font-semibold" : undefined} key={line.tech}>
-              <td className="py-1">{line.tech}</td>
-              <td className="py-1 text-right tabular-nums">{whole.format(line.yes)}</td>
-              <td className="py-1 text-right tabular-nums">{percent(line.yes, line.total)}</td>
-              <td className="py-1 text-right tabular-nums">{whole.format(line.no)}</td>
-              <td className="py-1 text-right tabular-nums">{percent(line.no, line.total)}</td>
-              <td className="py-1 text-right tabular-nums">{percent(line.total, cottonArea)}</td>
-            </tr>
+    <div className="space-y-4">
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <fieldset className="flex flex-wrap items-center gap-2">
+          <legend className="mb-1 text-xs font-semibold uppercase text-slate-500">Visões (escolha uma ou mais)</legend>
+          {summaryViews.map(([key, label]) => (
+            <label className={`flex min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-sm font-semibold ${views.includes(key) ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-300 text-slate-600"}`} key={key}>
+              <input checked={views.includes(key)} className="accent-emerald-700" onChange={() => toggle(key)} type="checkbox" />
+              {label}
+            </label>
           ))}
-        </tbody>
-      </table>
+          {views.includes("safrinha") ? (
+            <label className="ml-auto flex items-center gap-1.5 text-xs text-slate-600">
+              Cultura da safrinha
+              <select className="min-h-8 rounded-md border border-slate-300 px-1.5" onChange={(event) => setSafrinhaCrop(event.target.value)} value={safrinhaCrop}>
+                <option value="">Todas</option>
+                {crops.map((crop) => <option key={crop}>{crop}</option>)}
+              </select>
+            </label>
+          ) : null}
+        </fieldset>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          <span className="text-xs font-semibold uppercase text-slate-500">Baixar as visões marcadas</span>
+          {share ? <button className="min-h-9 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50" disabled={!sheets.length || Boolean(busy)} onClick={() => run("share", () => shareImage(title, sheets))} type="button">{busy === "share" ? "Gerando…" : "Compartilhar (WhatsApp)"}</button> : null}
+          <button className={exportButton} disabled={!sheets.length || Boolean(busy)} onClick={() => run("png", () => exportImage(title, sheets))} type="button">{busy === "png" ? "Gerando…" : "Imagem"}</button>
+          <button className={exportButton} disabled={!sheets.length || Boolean(busy)} onClick={() => run("pdf", () => exportPdf(title, sheets))} type="button">{busy === "pdf" ? "Gerando…" : "PDF"}</button>
+          <button className={exportButton} disabled={!sheets.length || Boolean(busy)} onClick={() => run("xlsx", () => exportExcel(title, sheets))} type="button">{busy === "xlsx" ? "Gerando…" : "Excel"}</button>
+          {error ? <span className="text-sm text-rose-700" role="alert">{error}</span> : null}
+        </div>
+      </div>
+      {sheets.length ? sheets.map((sheet) => <SheetTable key={sheet.title} sheet={sheet} />) : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">Marque ao menos uma visão para ver e baixar.</p>}
     </div>
+  );
+}
+
+function SheetTable({ sheet }: { sheet: SummarySheet }) {
+  const right = (index: number) => sheet.kinds[index] !== "text";
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <h3 className="text-sm font-semibold">{sheet.title}</h3>
+      {sheet.note ? <p className="mt-0.5 text-xs text-slate-500">{sheet.note}</p> : null}
+      {sheet.rows.length ? (
+        <div className="mt-2 overflow-auto">
+          <table className="w-full text-sm">
+            <thead className="text-xs uppercase text-slate-500">
+              <tr>{sheet.columns.map((column, index) => <th className={`whitespace-nowrap px-2 py-1 ${right(index) ? "text-right" : "text-left"} ${index === 0 ? "sticky left-0 bg-white pl-0" : ""}`} key={column}>{column}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {sheet.rows.map((row, rowIndex) => (
+                <tr key={`${row[0]}-${rowIndex}`}>
+                  {row.map((value, index) => <td className={`px-2 py-1 ${right(index) ? "text-right tabular-nums" : ""} ${index === 0 ? "sticky left-0 bg-white pl-0 font-medium" : ""} ${value === 0 && sheet.kinds[index] === "ha" ? "text-slate-300" : ""}`} key={index}>{formatCell(value, sheet.kinds[index])}</td>)}
+                </tr>
+              ))}
+            </tbody>
+            {sheet.total ? (
+              <tfoot className="border-t-2 border-slate-200 font-semibold">
+                <tr>{sheet.total.map((value, index) => <td className={`px-2 py-1 ${right(index) ? "text-right tabular-nums" : ""} ${index === 0 ? "sticky left-0 bg-white pl-0" : ""}`} key={index}>{formatCell(value, sheet.kinds[index])}</td>)}</tr>
+              </tfoot>
+            ) : null}
+          </table>
+        </div>
+      ) : <p className="mt-2 rounded-lg border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">Nenhum talhão nesta seleção.</p>}
+    </section>
   );
 }
