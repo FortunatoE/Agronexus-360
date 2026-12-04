@@ -11,6 +11,9 @@ import {
   type ReactNode,
 } from "react";
 import { confirmLeaveEdits } from "@/lib/unsaved-edits";
+import AnimatedGradient from "@/components/animated-gradient";
+import { HighlightedText } from "@/components/highlighted-text";
+import { MotionConfig, useReducedMotion } from "motion/react";
 import {
   buildCommercialClosingOverview,
   commercialFarmDeliveries,
@@ -2999,67 +3002,99 @@ function LoginScreen({
   password: string;
   username: string;
 }) {
+  // Pessoas que pedem menos movimento no sistema veem o fundo parado e o destaque já no lugar.
+  const reduceMotion = useReducedMotion();
   return (
-    <main className="login-screen grid min-h-screen place-items-center p-5">
-      <form
-        className="login-card w-full max-w-md rounded-3xl p-7 shadow-2xl sm:p-9"
-        onSubmit={onSubmit}
-      >
-        <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-300 text-emerald-950">
-          <Sprout className="h-6 w-6" />
-        </div>
-        <p className="mt-7 text-[11px] font-bold uppercase tracking-[.18em] text-emerald-300">
-          Planejamento agrícola 360°
-        </p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">
-          Bem-vindo ao AgroNexus
-        </h1>
-        <p className="mt-3 text-sm leading-relaxed text-emerald-100">
-          Entre para acessar a base central de planejamento, insumos e tarefas.
-        </p>
-        <div className="mt-7 grid gap-4">
-          <label className="grid gap-1.5 text-sm font-semibold text-emerald-50">
-            Login
-            <input
-              autoComplete="username"
-              className="rounded-xl border border-emerald-700/80 bg-emerald-950/50 px-3 py-3 text-base font-normal text-white outline-none placeholder:text-emerald-200/50 focus:border-emerald-300"
-              onChange={(event) => onUsernameChange(event.target.value)}
-              placeholder="seu.login"
-              required
-              value={username}
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-semibold text-emerald-50">
-            Senha
-            <input
-              autoComplete="current-password"
-              className="rounded-xl border border-emerald-700/80 bg-emerald-950/50 px-3 py-3 text-base font-normal text-white outline-none placeholder:text-emerald-200/50 focus:border-emerald-300"
-              onChange={(event) => onPasswordChange(event.target.value)}
-              placeholder="Sua senha"
-              required
-              type="password"
-              value={password}
-            />
-          </label>
-          {error ? (
-            <p className="rounded-xl border border-rose-400/30 bg-rose-950/30 px-3 py-2 text-sm text-rose-100">
-              {error}
+    <MotionConfig reducedMotion="user">
+      <main className="relative isolate grid min-h-screen overflow-hidden bg-[#071a14]">
+        <AnimatedGradient
+          className="pointer-events-none"
+          config={{
+            preset: "custom",
+            color1: "#071a14",
+            color2: "#065f46",
+            color3: "#34d399",
+            speed: reduceMotion ? 0 : 16,
+            rotation: -20,
+            proportion: 38,
+            scale: 0.35,
+            distortion: 6,
+            swirl: 60,
+            swirlIterations: 6,
+            softness: 100,
+            shape: "Edge",
+            shapeSize: 40,
+          }}
+          noise={{ opacity: 0.25 }}
+        />
+        {/* Escurece as bordas para o texto e o formulário manterem contraste sobre o gradiente. */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,rgba(4,20,14,0.6)_75%)]" />
+        <div className="relative mx-auto grid min-h-screen w-full max-w-6xl content-center items-center gap-10 px-5 py-10 sm:px-8 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-16 lg:px-10">
+          <section className="text-white">
+            <span className="grid size-12 place-items-center rounded-2xl bg-emerald-300 text-emerald-950">
+              <Sprout aria-hidden="true" className="size-6" />
+            </span>
+            <h1 className="mt-6 text-5xl font-bold tracking-tight sm:text-6xl lg:text-7xl">
+              <HighlightedText delay={0.2} highlightClassName="rounded-lg bg-emerald-300" textClassName="text-emerald-950">
+                AgroNexus
+              </HighlightedText>
+            </h1>
+            <p className="mt-5 max-w-md text-lg leading-relaxed text-emerald-50 sm:text-xl">
+              Planejamento e acompanhamento agrícola de forma simplificada.
             </p>
-          ) : null}
-          <button
-            className="mt-2 rounded-xl bg-emerald-300 px-4 py-3 text-sm font-bold text-emerald-950 transition hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-70"
-            disabled={loading}
-            type="submit"
+          </section>
+          <form
+            aria-labelledby="login-title"
+            className="login-card w-full rounded-3xl p-7 shadow-2xl sm:p-9"
+            onSubmit={onSubmit}
           >
-            {loading ? "Entrando..." : "Entrar na plataforma"}
-          </button>
+            <h2 className="text-2xl font-bold text-white" id="login-title">
+              Entrar
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-emerald-100">
+              Use seu login da equipe para acessar a plataforma.
+            </p>
+            <div className="mt-7 grid gap-4">
+              <label className="grid gap-1.5 text-sm font-semibold text-emerald-50">
+                Login
+                <input
+                  autoComplete="username"
+                  className="rounded-xl border border-emerald-700/80 bg-emerald-950/60 px-3 py-3 text-base font-normal text-white outline-none placeholder:text-emerald-200/50 focus:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-300/60"
+                  onChange={(event) => onUsernameChange(event.target.value)}
+                  placeholder="seu.login"
+                  required
+                  value={username}
+                />
+              </label>
+              <label className="grid gap-1.5 text-sm font-semibold text-emerald-50">
+                Senha
+                <input
+                  autoComplete="current-password"
+                  className="rounded-xl border border-emerald-700/80 bg-emerald-950/60 px-3 py-3 text-base font-normal text-white outline-none placeholder:text-emerald-200/50 focus:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-300/60"
+                  onChange={(event) => onPasswordChange(event.target.value)}
+                  placeholder="Sua senha"
+                  required
+                  type="password"
+                  value={password}
+                />
+              </label>
+              {error ? (
+                <p className="rounded-xl border border-rose-400/30 bg-rose-950/40 px-3 py-2 text-sm text-rose-100" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              <button
+                className="mt-2 min-h-12 rounded-xl bg-emerald-300 px-4 text-sm font-bold text-emerald-950 transition hover:bg-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-950 disabled:cursor-wait disabled:opacity-70"
+                disabled={loading}
+                type="submit"
+              >
+                {loading ? "Entrando..." : "Entrar na plataforma"}
+              </button>
+            </div>
+          </form>
         </div>
-        <p className="mt-6 text-center text-xs leading-relaxed text-emerald-200/80">
-          A carga operacional, as tarefas e os históricos são protegidos em uma
-          base central.
-        </p>
-      </form>
-    </main>
+      </main>
+    </MotionConfig>
   );
 }
 function Navigation({

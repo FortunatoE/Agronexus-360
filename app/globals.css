@@ -430,6 +430,7 @@ table {
   backdrop-filter: blur(18px);
 }
 
+/* Fundo da tela de carregamento (o login usa o gradiente animado). */
 .login-screen {
   background:
     radial-gradient(circle at 20% 12%, rgba(110, 231, 183, 0.18), transparent 28%),
