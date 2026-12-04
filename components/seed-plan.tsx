@@ -4,6 +4,7 @@
 // cotações (mais barata e a que compensa mais), distribuição em bags por
 // variedade, o que está fechado e quanto falta, e a sobra informada pelas fazendas.
 import { Fragment, useMemo, useState } from "react";
+import { AlertTriangle } from "lucide-react";
 import type { PlotBase } from "@/lib/plot-base";
 import {
   analyzeQuotes,
@@ -44,6 +45,24 @@ const num = "px-2 py-1 text-right tabular-nums";
 const fmtMoney = (value: number | null) => (value === null ? "—" : money.format(value));
 const dollars = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "USD" });
 const fmtIn = (value: number | null, currency: string) => (value === null ? "—" : currency === "USD" ? dollars.format(value) : money.format(value));
+// Dias desde o 1º vencimento pela data de hoje (positivo = já venceu, 0 = vence hoje, null = sem data).
+const todayKey = () => new Date().toLocaleDateString("sv-SE");
+function daysPastDue(due: string, today = todayKey()) {
+  if (!due) return null;
+  const diff = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / 86_400_000;
+  return Number.isFinite(diff) ? Math.round(diff) : null;
+}
+const dueLabel = (days: number) => (days === 0 ? "Vence hoje" : `Vencido há ${days} dia${days === 1 ? "" : "s"}`);
+// Aviso embaixo da data: vermelho quando já venceu, âmbar quando vence hoje.
+function DueWarning({ days }: { days: number | null }) {
+  if (days === null || days < 0) return null;
+  return (
+    <span className={`mt-0.5 flex items-center gap-1 text-[10px] font-semibold ${days > 0 ? "text-rose-700" : "text-amber-700"}`}>
+      <AlertTriangle aria-hidden="true" className="size-3 shrink-0" />
+      {dueLabel(days)}
+    </span>
+  );
+}
 const fmtDate = (value: string) => (value ? shortDate.format(new Date(`${value}T00:00:00Z`)) : "—");
 // Aceita "8489,38", "8.489,38" e "14.5".
 const numberOrNull = (value: string) => {
@@ -413,22 +432,48 @@ function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd
       </p>
       {!editing ? (
         <div className="overflow-auto rounded-xl border border-slate-200">
-          <table className="w-full min-w-[860px] text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade", "Cotações", "Mais barato", "Custo bag", "Compensa mais", "Juros (prazo)", "Custo hoje", "Custo/ha"].map((head) => <th className={th} key={head}>{head}</th>)}</tr></thead>
+          {/* Dois blocos lado a lado, cada um com a sua cotação: o valor de um não pode parecer do outro. */}
+          <table className="w-full min-w-[1080px] text-sm">
+            <thead className="text-xs uppercase text-slate-600">
+              <tr>
+                <th className={`${th} bg-slate-50 align-bottom`} rowSpan={2}>Variedade</th>
+                <th className={`${th} bg-slate-50 align-bottom`} rowSpan={2}>Cotações</th>
+                <th className={`${th} border-l-2 border-sky-300 bg-sky-50 text-sky-900`} colSpan={2}>Mais barato <span className="font-normal normal-case text-sky-800">· menor custo do bag</span></th>
+                <th className={`${th} border-l-2 border-emerald-300 bg-emerald-50 text-emerald-900`} colSpan={6}>Compensa mais <span className="font-normal normal-case text-emerald-800">· menor custo trazido a hoje</span></th>
+              </tr>
+              <tr>
+                <th className={`${th} border-l-2 border-sky-300 bg-sky-50/60`}>Fornecedor</th>
+                <th className="px-2 py-2 text-right font-semibold bg-sky-50/60">Custo bag</th>
+                <th className={`${th} border-l-2 border-emerald-300 bg-emerald-50/60`}>Fornecedor</th>
+                <th className="px-2 py-2 text-right font-semibold bg-emerald-50/60">Custo bag</th>
+                <th className={`${th} bg-emerald-50/60`}>1º venc.</th>
+                <th className="px-2 py-2 text-right font-semibold bg-emerald-50/60">Juros (prazo)</th>
+                <th className="px-2 py-2 text-right font-semibold bg-emerald-50/60">Custo hoje</th>
+                <th className="px-2 py-2 text-right font-semibold bg-emerald-50/60">Custo/ha</th>
+              </tr>
+            </thead>
             <tbody className="divide-y divide-slate-100">
-              {best.map((row) => (
-                <tr className={row.planned ? undefined : "bg-amber-50/50"} key={row.variety}>
-                  <td className={`${td} border-l-4 font-medium ${row.planned ? "border-l-emerald-500" : "border-l-amber-400"}`}>{row.variety}<PlanFlag planned={row.planned} /></td>
-                  <td className={num}>{row.count}</td>
-                  <td className={td}>{row.cheapest?.supplier || <span className="text-slate-400">sem preço completo</span>}</td>
-                  <td className={num}>{fmtMoney(row.cheapest?.totalBag ?? null)}</td>
-                  <td className={`${td} font-semibold text-emerald-800`}>{row.best?.supplier || "—"}</td>
-                  <td className={num}><InterestCell row={row.best} /></td>
-                  <td className={num}>{fmtMoney(row.best?.presentBag ?? null)}</td>
-                  <td className={num}>{fmtMoney(row.best?.costPerHa ?? null)}</td>
-                </tr>
-              ))}
-              {!best.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={8}>Nenhuma cotação nos filtros. Em edição, use “Carregar sementes da planilha” ou “+ Cotação”.</td></tr> : null}
+              {best.map((row) => {
+                const same = Boolean(row.best && row.cheapest && row.best.id === row.cheapest.id);
+                return (
+                  <tr className={row.planned ? undefined : "bg-amber-50/50"} key={row.variety}>
+                    <td className={`${td} border-l-4 font-medium ${row.planned ? "border-l-emerald-500" : "border-l-amber-400"}`}>{row.variety}<PlanFlag planned={row.planned} /></td>
+                    <td className={num}>{row.count}</td>
+                    <td className={`${td} border-l-2 border-sky-200 font-semibold text-sky-900`}>{row.cheapest?.supplier || <span className="font-normal text-slate-400">sem preço completo</span>}</td>
+                    <td className={num}>{fmtMoney(row.cheapest?.totalBag ?? null)}</td>
+                    <td className={`${td} border-l-2 border-emerald-200 font-semibold text-emerald-800`}>
+                      {row.best?.supplier || "—"}
+                      {same ? <span className="block text-[10px] font-normal text-slate-500">também é a mais barata</span> : null}
+                    </td>
+                    <td className={num}>{fmtMoney(row.best?.totalBag ?? null)}</td>
+                    <td className={td}>{row.best ? fmtDate(row.best.dueDate) : "—"}{row.best ? <DueWarning days={daysPastDue(row.best.dueDate)} /> : null}</td>
+                    <td className={num}><InterestCell row={row.best} /></td>
+                    <td className={`${num} font-semibold`}>{fmtMoney(row.best?.presentBag ?? null)}</td>
+                    <td className={num}>{fmtMoney(row.best?.costPerHa ?? null)}</td>
+                  </tr>
+                );
+              })}
+              {!best.length ? <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={10}>Nenhuma cotação nos filtros. Em edição, use “Carregar sementes da planilha” ou “+ Cotação”.</td></tr> : null}
             </tbody>
           </table>
         </div>
@@ -441,6 +486,15 @@ function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd
           </button>
         ))}
       </div>
+      {(() => {
+        const overdue = analysis.filter((row) => (daysPastDue(row.dueDate) ?? -1) > 0).length;
+        return overdue ? (
+          <p className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900" role="status">
+            <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+            {overdue === 1 ? "1 cotação está com o 1º vencimento já passado." : `${overdue} cotações estão com o 1º vencimento já passado.`} Atualize a data ou a cotação com o fornecedor; vencida, ela não tem juros de prazo a comparar.
+          </p>
+        ) : null;
+      })()}
       <div className="max-h-[640px] overflow-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[1250px] text-sm">
           <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-600"><tr>{["Variedade", "Fornecedor", "Status", ...(showRate ? ["Sem/m"] : []), "Moeda", "Valor bag", "Frete", "Frete/bag", "Custo bag (R$)", "Custo/ha", "1º venc.", "Juros (prazo)", "Custo hoje", ...extras.map((column) => column.label), "Local", ""].map((head, index) => <th className={th} key={`${head}-${index}`}>{head}</th>)}</tr></thead>
@@ -475,7 +529,21 @@ function QuotesView({ analysis, catalogRate, coverage, editing, isPlanned, onAdd
                   {row.cheapest ? <span className="ml-1 rounded bg-sky-100 px-1 text-[10px] font-bold text-sky-800">mais barato</span> : null}
                 </td>
                 <td className={num}>{fmtMoney(row.costPerHa)}</td>
-                {editing ? <td className="px-1 py-0.5"><input aria-label="Vencimento" className={input} onChange={(event) => setQuote(row.id, { dueDate: event.target.value })} type="date" value={row.dueDate} /></td> : <td className={td}>{fmtDate(row.dueDate)}</td>}
+                {(() => {
+                  const days = daysPastDue(row.dueDate);
+                  const late = days !== null && days > 0;
+                  return editing ? (
+                    <td className="px-1 py-0.5">
+                      <input aria-describedby={late || days === 0 ? `venc-${row.id}` : undefined} aria-invalid={late || undefined} aria-label="Vencimento" className={`${input} ${late ? "border-rose-400 bg-rose-50 text-rose-900" : days === 0 ? "border-amber-400 bg-amber-50" : ""}`} onChange={(event) => setQuote(row.id, { dueDate: event.target.value })} type="date" value={row.dueDate} />
+                      <span id={`venc-${row.id}`}><DueWarning days={days} /></span>
+                    </td>
+                  ) : (
+                    <td className={`${td} ${late ? "bg-rose-50 font-semibold text-rose-800" : ""}`}>
+                      {fmtDate(row.dueDate)}
+                      <DueWarning days={days} />
+                    </td>
+                  );
+                })()}
                 <td className={num}><InterestCell row={row} /></td>
                 <td className={num}>
                   {fmtMoney(row.presentBag)}
