@@ -116,6 +116,8 @@ import {
   stockLocationFor,
   stockNucleusFor,
   standardAmount,
+  conversionFactor,
+  registeredConversionFactor,
   standardQuantity,
   type OperationalRow,
   type ReconciliationRow,
@@ -1373,6 +1375,39 @@ function formatNumber(value: number) {
     value || 0,
   );
 }
+// Conversões de dose para o catálogo de premissas: as cadastradas e as que a conciliação calcula
+// pela dose padrão (as mesmas regras de conversionFactor), para o usuário ver todas as que estão valendo.
+function doseConversionRows(dimensions: DimensionBundle, materials: Map<string, DimensionBundle["materials"][string]>) {
+  const rows = new Map<string, (string | number)[]>();
+  const nameOf = (key: string) => materials.get(key)?.material || key;
+  const round = (value: number) => Math.round(value * 10_000) / 10_000;
+  const precise = (value: number) => value.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
+  Object.entries(dimensions.conversions).forEach(([pair, factor]) => {
+    const [standard, physical] = pair.split("|");
+    rows.set(pair, [nameOf(standard), nameOf(physical), round(factor), `${precise(round(1 / factor))} de ${nameOf(standard)}`, "Cadastrada nas premissas"]);
+  });
+  materials.forEach((material) => {
+    const product = { rawName: material.material, canonicalName: material.aggregateMaterial || material.material };
+    const standardKey = normalizeMaterial(product.canonicalName);
+    const physicalKey = normalizeMaterial(product.rawName);
+    const pair = `${standardKey}|${physicalKey}`;
+    if (standardKey === physicalKey || rows.has(pair)) return;
+    const resolved = product as unknown as Parameters<typeof conversionFactor>[0];
+    if (registeredConversionFactor(resolved, dimensions) !== undefined) return;
+    const factor = conversionFactor(resolved, dimensions);
+    if (Math.abs(factor - 1) < 1e-9) return;
+    const reference = materials.get(standardKey);
+    rows.set(pair, [
+      reference?.material || product.canonicalName,
+      material.material,
+      round(factor),
+      `${precise(round(1 / factor))} de ${reference?.material || product.canonicalName}`,
+      `Calculada pela dose padrão (${precise(material.standardDose)} ÷ ${precise(reference?.standardDose ?? 0)})`,
+    ]);
+  });
+  return [...rows.values()].sort((a, b) => String(a[0]).localeCompare(String(b[0]), "pt-BR") || String(a[1]).localeCompare(String(b[1]), "pt-BR"));
+}
+
 // Unidade de medida ao lado da quantidade (L, kg…), para não confundir com hectares.
 const unitLabels: Record<string, string> = { KG: "kg", G: "g", ML: "mL", UN: "un", T: "t", SC: "sc", HA: "ha" };
 function unitLabel(unit: string) {
@@ -5966,18 +6001,15 @@ export default function Home() {
         id: "conversoes",
         title: "Conversões de dose",
         description:
-          "Fatores que convertem o saldo físico para o material agregado.",
+          "Fatores que convertem o saldo físico para o material agregado: os cadastrados nas premissas e os calculados pela dose padrão (dose da apresentação ÷ dose do material padrão).",
         headers: [
           "Material padrão",
           "Apresentação física",
           "Fator de conversão",
+          "1 da apresentação equivale a",
+          "Origem",
         ],
-        rows: Object.entries(dimensions.conversions)
-          .sort(([left], [right]) => left.localeCompare(right))
-          .map(([pair, factor]) => {
-            const [standard, physical] = pair.split("|");
-            return [standard, physical, factor];
-          }),
+        rows: doseConversionRows(dimensions, materials),
       },
     ];
   }, [dashboardSettings, dimensions, premises]);
