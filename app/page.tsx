@@ -90,7 +90,7 @@ import { PlotPlanView } from "@/components/plot-plan";
 import { AerialProductsView } from "@/components/aerial-products";
 import { InputControlView } from "@/components/input-control";
 import type { PlotModule } from "@/lib/planning-sheets";
-import { canEditPlanning, canSeePreview, isProductionRole, roleLabel, roleLabels, roles } from "@/lib/feature-access.mjs";
+import { canEditPlanning, canSeePreview, canSeeTab, isProductionRole, roleLabel, roleLabels, roles } from "@/lib/feature-access.mjs";
 import { importWarnings } from "@/lib/import-parse";
 import {
   emptyDimensionBundle,
@@ -210,6 +210,8 @@ type AppUser = {
   name: string;
   role: "admin" | "viewer" | string;
   nucleus?: string;
+  /** Guias liberadas; vazio = todas as do perfil. */
+  tabs?: string[];
 };
 type ManagedUser = AppUser & { createdAt: string };
 type UserDraft = {
@@ -218,6 +220,7 @@ type UserDraft = {
   nucleus: string;
   password: string;
   role: string;
+  tabs: string[];
   username: string;
 };
 type TaskAction = { id: string; note: string; createdAt: string };
@@ -690,6 +693,7 @@ const emptyUserDraft: UserDraft = {
   nucleus: "",
   password: "",
   role: "viewer",
+  tabs: [],
   username: "",
 };
 function logisticsTripItems(trip: LogisticsTrip): LogisticsTripItem[] {
@@ -1343,6 +1347,7 @@ const nav = [
   ["Usuários", UsersRound],
   ["Configurações", Settings],
 ] as const;
+const mobileShortcuts = new Set<string>([nav[0][0], nav[1][0], nav[2][0], nav[4][0]]);
 // Seção de cada tela no menu lateral.
 // Telas de planilhas de planejamento (preparo, corretivos, adubação, aéreos), em teste.
 const planningDocViews: Record<string, PlotModule | "aereos" | "controle"> = { "Preparo de solo": "preparo", "Corretivos de solo": "corretivos", "Adubação": "adubacao", "Produtos aéreos": "aereos", "Controle de adubos e corretivos": "controle" };
@@ -4120,8 +4125,8 @@ export default function Home() {
   const canSeeVarieties = canSeePreview("variedades", currentUser);
   const canSeePlanningDocs = canSeePreview("planejamento", currentUser);
   const visibleNav = useMemo(
-    () => nav.filter(([label]) => (label !== "Planejamento de manejo" || canSeeManejo) && (label !== "Talhões e variedades" || canSeeVarieties) && (!planningDocViews[label] || canSeePlanningDocs)),
-    [canSeeManejo, canSeeVarieties, canSeePlanningDocs],
+    () => nav.filter(([label]) => canSeeTab(currentUser, label) && (label !== "Planejamento de manejo" || canSeeManejo) && (label !== "Talhões e variedades" || canSeeVarieties) && (!planningDocViews[label] || canSeePlanningDocs)),
+    [canSeeManejo, canSeeVarieties, canSeePlanningDocs, currentUser],
   );
   const operatorNucleus = isOperator
     ? currentUser?.nucleus?.trim() || "__NUCLEO_NAO_DEFINIDO__"
@@ -4637,6 +4642,7 @@ export default function Home() {
         body: JSON.stringify({
           ...userDraft,
           nucleus: userDraft.role === "admin" ? "" : userDraft.nucleus,
+          tabs: userDraft.role === "admin" ? [] : userDraft.tabs,
         }),
       });
       const result = await response.json().catch(() => ({}));
@@ -4665,6 +4671,7 @@ export default function Home() {
       nucleus: user.nucleus || "",
       password: "",
       role: roles.includes(user.role) ? user.role : "viewer",
+      tabs: user.tabs || [],
       username: user.username,
     });
   }
@@ -19337,6 +19344,46 @@ export default function Home() {
                     ))}
                 </select>
               </label>
+              <fieldset className="grid gap-2 rounded-xl border border-slate-200 p-3">
+                <legend className="px-1 text-xs font-bold text-slate-600">Guias que pode ver</legend>
+                {userDraft.role === "admin" ? (
+                  <p className="text-xs text-slate-500">O Admin vê todas as guias.</p>
+                ) : (
+                  <>
+                    <p className="text-xs text-slate-500">
+                      {userDraft.tabs.length ? `${userDraft.tabs.length} guia(s) marcada(s).` : "Nenhuma marcada: vê todas as guias do perfil."}
+                    </p>
+                    {(["ANÁLISE", "PLANEJAMENTO", "GESTÃO"] as const).map((section) => (
+                      <div key={section}>
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">{section}</p>
+                        <div className="mt-1 grid gap-x-3 gap-y-1 sm:grid-cols-2">
+                          {nav.filter(([label]) => navSection(label) === section && label !== "Usuários" && label !== "Configurações").map(([label]) => (
+                            <label className="flex items-center gap-2 text-sm font-normal text-slate-700" key={label}>
+                              <input
+                                checked={userDraft.tabs.includes(label)}
+                                className="size-4 accent-emerald-700"
+                                onChange={() =>
+                                  setUserDraft((current) => ({
+                                    ...current,
+                                    tabs: current.tabs.includes(label) ? current.tabs.filter((item) => item !== label) : [...current.tabs, label],
+                                  }))
+                                }
+                                type="checkbox"
+                              />
+                              {label}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                    {userDraft.tabs.length ? (
+                      <button className="justify-self-start text-xs font-semibold text-emerald-800 underline" onClick={() => setUserDraft((current) => ({ ...current, tabs: [] }))} type="button">
+                        Liberar todas as guias do perfil
+                      </button>
+                    ) : null}
+                  </>
+                )}
+              </fieldset>
               <label className="grid gap-1 text-xs font-bold text-slate-600">
                 {userDraft.id ? "Nova senha (opcional)" : "Senha inicial"}
                 <input
@@ -19388,7 +19435,17 @@ export default function Home() {
     content = <FarmTransfers key={currentUser.id} user={currentUser} />;
   }
 
-  if (active === "Importações" && currentUser?.role !== "admin") {
+  // Guia não liberada para o usuário (por exemplo, aberta por link): mostra aviso em vez do conteúdo.
+  if (currentUser && !visibleNav.some(([label]) => label === active)) {
+    const first = visibleNav[0]?.[0];
+    content = (
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
+        <h2 className="text-base font-semibold text-slate-900">Guia não liberada para o seu usuário</h2>
+        <p className="mt-1">Peça a um administrador para liberar “{active}” em Usuários.</p>
+        {first ? <button className="mt-4 rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white" onClick={() => setActive(first)} type="button">Ir para {first}</button> : null}
+      </section>
+    );
+  } else if (active === "Importações" && currentUser?.role !== "admin") {
     content = (
       <section className="space-y-6">
         <div className="rounded-2xl border border-sky-200 bg-sky-50 p-5">
@@ -19428,7 +19485,7 @@ export default function Home() {
     );
   }
 
-  if (active === "Tarefas") {
+  if (active === "Tarefas" && canSeeTab(currentUser, "Tarefas")) {
     const pendingTasks = content;
     const visibleTransitOrders = transitOrders.filter(({ center }) => !taskTransitDestination || center === taskTransitDestination);
     content = (
@@ -19630,7 +19687,8 @@ export default function Home() {
         aria-label="Atalhos principais"
         className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-emerald-950/10 bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 lg:hidden"
       >
-        {[nav[0], nav[1], nav[2], nav[4]].map(([label, Icon]) => (
+        {/* Atalhos do celular: os de sempre que estiverem liberados, completados com outras guias liberadas. */}
+        {[...visibleNav.filter(([label]) => mobileShortcuts.has(label)), ...visibleNav.filter(([label]) => !mobileShortcuts.has(label))].slice(0, 4).map(([label, Icon]) => (
           <button
             className={cn(
               "grid min-h-12 place-items-center gap-1 rounded-lg px-1 text-[10px] font-bold",

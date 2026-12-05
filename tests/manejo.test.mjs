@@ -134,6 +134,20 @@ test("perfis: coordenador edita o planejamento, técnico só acompanha, administ
   assert.equal(roleLabel("viewer"), "Administrativo (operador)");
 });
 
+test("guias por usuário: lista vazia libera todas; admin sempre vê tudo", async () => {
+  const { canSeeTab, canSeePreview, parseTabs } = await import("../lib/feature-access.mjs");
+  const tecnico = { role: "tecnico", tabs: ["Acompanhamento", "Calendarização", "Visão geral"] };
+  assert.equal(canSeeTab(tecnico, "Calendarização"), true);
+  assert.equal(canSeeTab(tecnico, "Planejamento de manejo"), false);
+  assert.equal(canSeePreview("manejo", tecnico), false, "API do manejo recusa quem não tem a guia");
+  assert.equal(canSeePreview("manejo", { role: "tecnico", tabs: [] }), true);
+  assert.equal(canSeePreview("planejamento", { role: "coordenador", tabs: ["Produtos aéreos"] }), true);
+  assert.equal(canSeeTab({ role: "admin", tabs: ["Visão geral"] }, "Usuários"), true);
+  assert.equal(canSeeTab(null, "Visão geral"), false);
+  assert.deepEqual(parseTabs('["Visão geral"," Visão geral ","",1]'), ["Visão geral", "1"]);
+  assert.deepEqual(parseTabs("não é json"), []);
+});
+
 test("manejo salvo pela tela é validado e tem os totais recalculados", async () => {
   const { normalizeDesign, designGrid } = await import("../api/_generated/manejo-model.mjs");
   const design = normalizeDesign({

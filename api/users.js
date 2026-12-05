@@ -7,12 +7,12 @@ export default async function handler(request, response) {
     if (user.role !== "admin") return sendError(response, 403, "Apenas administradores podem gerenciar usuários.");
     if (request.method === "GET") return response.status(200).json({ users: await listUsers() });
     if (request.method === "POST") {
-      const { username, name, password, role, nucleus } = request.body || {};
-      return response.status(201).json({ user: await createUser({ username, name, password, nucleus, role }) });
+      const { username, name, password, role, nucleus, tabs } = request.body || {};
+      return response.status(201).json({ user: await createUser({ username, name, password, nucleus, role, tabs }) });
     }
     if (request.method === "PATCH") {
-      const { id, username, name, password, role, nucleus } = request.body || {};
-      return response.status(200).json({ user: await updateUser({ id, username, name, password, nucleus, role }) });
+      const { id, username, name, password, role, nucleus, tabs } = request.body || {};
+      return response.status(200).json({ user: await updateUser({ id, username, name, password, nucleus, role, tabs }) });
     }
     if (request.method === "DELETE") {
       await deleteUser(request.body?.id, user.id);

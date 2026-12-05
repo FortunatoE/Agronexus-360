@@ -1,4 +1,4 @@
-import { normalizeRole } from "../lib/feature-access.mjs";
+import { normalizeRole, parseTabs } from "../lib/feature-access.mjs";
 import { neon } from "@neondatabase/serverless";
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -44,6 +44,8 @@ export async function ensureSchema() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`;
     await db`ALTER TABLE agronexus_users ADD COLUMN IF NOT EXISTS nucleus TEXT NOT NULL DEFAULT ''`;
+    // Guias que o usuário pode ver (JSON); vazio = todas as do perfil.
+    await db`ALTER TABLE agronexus_users ADD COLUMN IF NOT EXISTS tabs TEXT NOT NULL DEFAULT '[]'`;
     await db`ALTER TABLE agronexus_platform_workspace ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 1`;
     await db`CREATE TABLE IF NOT EXISTS agronexus_login_attempts (
       attempt_key TEXT PRIMARY KEY,
@@ -85,7 +87,7 @@ export async function passwordMatches(password, user) {
 }
 
 export function publicUser(user) {
-  return { id: user.id, username: user.username, name: user.display_name, role: user.role, nucleus: user.nucleus || "" };
+  return { id: user.id, username: user.username, name: user.display_name, role: user.role, nucleus: user.nucleus || "", tabs: parseTabs(user.tabs) };
 }
 
 export async function findUser(username) {
@@ -96,18 +98,19 @@ export async function findUser(username) {
 
 export async function listUsers() {
   await ensureSchema();
-  return sql()`SELECT id, username, display_name AS name, role, nucleus, created_at AS "createdAt" FROM agronexus_users ORDER BY created_at ASC`;
+  const rows = await sql()`SELECT id, username, display_name AS name, role, nucleus, tabs, created_at AS "createdAt" FROM agronexus_users ORDER BY created_at ASC`;
+  return rows.map((row) => ({ ...row, tabs: parseTabs(row.tabs) }));
 }
 
-export async function createUser({ username, name, role = "viewer", nucleus = "", password }) {
+export async function createUser({ username, name, role = "viewer", nucleus = "", password, tabs = [] }) {
   await ensureSchema();
   const normalized = normalizeUsername(username);
   if (!normalized || !password) throw new Error("Informe login e senha.");
   const { passwordHash, passwordSalt } = await passwordRecord(password);
   const id = `usr_${randomBytes(12).toString("base64url")}`;
-  const rows = await sql()`INSERT INTO agronexus_users (id, username, display_name, role, nucleus, password_hash, password_salt)
-    VALUES (${id}, ${normalized}, ${String(name || normalized).trim()}, ${normalizeRole(role)}, ${String(nucleus || "").trim()}, ${passwordHash}, ${passwordSalt})
-    RETURNING id, username, display_name, role, nucleus`;
+  const rows = await sql()`INSERT INTO agronexus_users (id, username, display_name, role, nucleus, tabs, password_hash, password_salt)
+    VALUES (${id}, ${normalized}, ${String(name || normalized).trim()}, ${normalizeRole(role)}, ${String(nucleus || "").trim()}, ${JSON.stringify(parseTabs(tabs))}, ${passwordHash}, ${passwordSalt})
+    RETURNING id, username, display_name, role, nucleus, tabs`;
   return publicUser(rows[0]);
 }
 
@@ -116,7 +119,7 @@ async function administratorCount() {
   return Number(rows[0]?.count || 0);
 }
 
-export async function updateUser({ id, username, name, password, role, nucleus = "" }) {
+export async function updateUser({ id, username, name, password, role, nucleus = "", tabs = [] }) {
   await ensureSchema();
   const current = await sql()`SELECT * FROM agronexus_users WHERE id = ${String(id || "")} LIMIT 1`;
   const target = current[0];
@@ -128,11 +131,11 @@ export async function updateUser({ id, username, name, password, role, nucleus =
   const nextPassword = String(password || "").trim();
   const credential = nextPassword ? await passwordRecord(nextPassword) : null;
   const rows = await sql()`UPDATE agronexus_users
-    SET username = ${normalized}, display_name = ${String(name || normalized).trim() || normalized}, role = ${nextRole}, nucleus = ${String(nucleus || "").trim()},
+    SET username = ${normalized}, display_name = ${String(name || normalized).trim() || normalized}, role = ${nextRole}, nucleus = ${String(nucleus || "").trim()}, tabs = ${JSON.stringify(parseTabs(tabs))},
       password_hash = COALESCE(${credential?.passwordHash || null}, password_hash),
       password_salt = COALESCE(${credential?.passwordSalt || null}, password_salt)
     WHERE id = ${target.id}
-    RETURNING id, username, display_name, role, nucleus`;
+    RETURNING id, username, display_name, role, nucleus, tabs`;
   // Senha nova encerra as sessões abertas com a senha antiga.
   if (credential) await sql()`DELETE FROM agronexus_sessions WHERE user_id = ${target.id}`;
   return publicUser(rows[0]);
@@ -207,7 +210,7 @@ export async function currentUser(request) {
   await ensureSchema();
   const token = cookieValue(request, "agronexus_session");
   if (!token) return null;
-  const rows = await sql()`SELECT u.id, u.username, u.display_name, u.role, u.nucleus FROM agronexus_sessions s
+  const rows = await sql()`SELECT u.id, u.username, u.display_name, u.role, u.nucleus, u.tabs FROM agronexus_sessions s
     JOIN agronexus_users u ON u.id = s.user_id
     WHERE s.token_hash = ${tokenHash(token)} AND s.expires_at > NOW() LIMIT 1`;
   return rows[0] ? publicUser(rows[0]) : null;
