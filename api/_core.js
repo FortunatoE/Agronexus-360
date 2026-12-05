@@ -46,6 +46,10 @@ export async function ensureSchema() {
     await db`ALTER TABLE agronexus_users ADD COLUMN IF NOT EXISTS nucleus TEXT NOT NULL DEFAULT ''`;
     // Guias que o usuário pode ver (JSON); vazio = todas as do perfil.
     await db`ALTER TABLE agronexus_users ADD COLUMN IF NOT EXISTS tabs TEXT NOT NULL DEFAULT '[]'`;
+    // Senha temporária (gerada pelo administrador) precisa ser trocada no próximo acesso.
+    await db`ALTER TABLE agronexus_users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE`;
+    // Pedido de nova senha feito na tela de login ("Esqueci minha senha"), atendido pelo administrador.
+    await db`ALTER TABLE agronexus_users ADD COLUMN IF NOT EXISTS reset_requested_at TIMESTAMPTZ`;
     await db`ALTER TABLE agronexus_platform_workspace ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 1`;
     await db`CREATE TABLE IF NOT EXISTS agronexus_login_attempts (
       attempt_key TEXT PRIMARY KEY,
@@ -87,7 +91,31 @@ export async function passwordMatches(password, user) {
 }
 
 export function publicUser(user) {
-  return { id: user.id, username: user.username, name: user.display_name, role: user.role, nucleus: user.nucleus || "", tabs: parseTabs(user.tabs) };
+  return {
+    id: user.id,
+    username: user.username,
+    name: user.display_name,
+    role: user.role,
+    nucleus: user.nucleus || "",
+    tabs: parseTabs(user.tabs),
+    mustChangePassword: Boolean(user.must_change_password),
+  };
+}
+
+// Senha temporária fácil de ditar: sem caracteres parecidos (0/O, 1/l/I).
+export function temporaryPassword() {
+  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = randomBytes(10);
+  const chars = [...bytes].map((byte) => alphabet[byte % alphabet.length]).join("");
+  return `${chars.slice(0, 5)}-${chars.slice(5)}`;
+}
+
+export function passwordProblem(password) {
+  const value = String(password || "");
+  if (value.length < 8) return "A senha precisa ter pelo menos 8 caracteres.";
+  if (value.length > 128) return "A senha pode ter no máximo 128 caracteres.";
+  if (!/[A-Za-z]/.test(value) || !/\d/.test(value)) return "Use letras e números na senha.";
+  return "";
 }
 
 export async function findUser(username) {
@@ -98,20 +126,27 @@ export async function findUser(username) {
 
 export async function listUsers() {
   await ensureSchema();
-  const rows = await sql()`SELECT id, username, display_name AS name, role, nucleus, tabs, created_at AS "createdAt" FROM agronexus_users ORDER BY created_at ASC`;
-  return rows.map((row) => ({ ...row, tabs: parseTabs(row.tabs) }));
+  const rows = await sql()`SELECT id, username, display_name AS name, role, nucleus, tabs, must_change_password, reset_requested_at, created_at AS "createdAt" FROM agronexus_users ORDER BY created_at ASC`;
+  return rows.map(({ must_change_password, reset_requested_at, ...row }) => ({
+    ...row,
+    tabs: parseTabs(row.tabs),
+    mustChangePassword: Boolean(must_change_password),
+    resetRequestedAt: reset_requested_at ? new Date(reset_requested_at).toISOString() : null,
+  }));
 }
 
-export async function createUser({ username, name, role = "viewer", nucleus = "", password, tabs = [] }) {
+export async function createUser({ username, name, role = "viewer", nucleus = "", password, tabs = [], mustChangePassword = true }) {
   await ensureSchema();
   const normalized = normalizeUsername(username);
-  if (!normalized || !password) throw new Error("Informe login e senha.");
-  const { passwordHash, passwordSalt } = await passwordRecord(password);
+  if (!normalized) throw new Error("Informe o login.");
+  // Senha definida pelo administrador é sempre de primeiro acesso: o usuário escolhe a dele ao entrar.
+  const initialPassword = String(password || "").trim() || temporaryPassword();
+  const { passwordHash, passwordSalt } = await passwordRecord(initialPassword);
   const id = `usr_${randomBytes(12).toString("base64url")}`;
-  const rows = await sql()`INSERT INTO agronexus_users (id, username, display_name, role, nucleus, tabs, password_hash, password_salt)
-    VALUES (${id}, ${normalized}, ${String(name || normalized).trim()}, ${normalizeRole(role)}, ${String(nucleus || "").trim()}, ${JSON.stringify(parseTabs(tabs))}, ${passwordHash}, ${passwordSalt})
-    RETURNING id, username, display_name, role, nucleus, tabs`;
-  return publicUser(rows[0]);
+  const rows = await sql()`INSERT INTO agronexus_users (id, username, display_name, role, nucleus, tabs, password_hash, password_salt, must_change_password)
+    VALUES (${id}, ${normalized}, ${String(name || normalized).trim()}, ${normalizeRole(role)}, ${String(nucleus || "").trim()}, ${JSON.stringify(parseTabs(tabs))}, ${passwordHash}, ${passwordSalt}, ${Boolean(mustChangePassword)})
+    RETURNING id, username, display_name, role, nucleus, tabs, must_change_password`;
+  return { user: publicUser(rows[0]), temporaryPassword: initialPassword };
 }
 
 async function administratorCount() {
@@ -133,12 +168,75 @@ export async function updateUser({ id, username, name, password, role, nucleus =
   const rows = await sql()`UPDATE agronexus_users
     SET username = ${normalized}, display_name = ${String(name || normalized).trim() || normalized}, role = ${nextRole}, nucleus = ${String(nucleus || "").trim()}, tabs = ${JSON.stringify(parseTabs(tabs))},
       password_hash = COALESCE(${credential?.passwordHash || null}, password_hash),
-      password_salt = COALESCE(${credential?.passwordSalt || null}, password_salt)
+      password_salt = COALESCE(${credential?.passwordSalt || null}, password_salt),
+      must_change_password = must_change_password OR ${Boolean(credential)},
+      reset_requested_at = CASE WHEN ${Boolean(credential)} THEN NULL ELSE reset_requested_at END
     WHERE id = ${target.id}
-    RETURNING id, username, display_name, role, nucleus, tabs`;
+    RETURNING id, username, display_name, role, nucleus, tabs, must_change_password`;
   // Senha nova encerra as sessões abertas com a senha antiga.
   if (credential) await sql()`DELETE FROM agronexus_sessions WHERE user_id = ${target.id}`;
   return publicUser(rows[0]);
+}
+
+// Administrador gera uma senha temporária: encerra as sessões, atende o pedido e exige troca no acesso.
+export async function resetUserPassword(id) {
+  await ensureSchema();
+  const password = temporaryPassword();
+  const { passwordHash, passwordSalt } = await passwordRecord(password);
+  const rows = await sql()`UPDATE agronexus_users
+    SET password_hash = ${passwordHash}, password_salt = ${passwordSalt}, must_change_password = TRUE, reset_requested_at = NULL
+    WHERE id = ${String(id || "")}
+    RETURNING id, username, display_name, role, nucleus, tabs, must_change_password`;
+  if (!rows[0]) throw new Error("Usuário não encontrado.");
+  await sql()`DELETE FROM agronexus_sessions WHERE user_id = ${rows[0].id}`;
+  return { user: publicUser(rows[0]), temporaryPassword: password };
+}
+
+// O próprio usuário define a senha dele (obrigatório depois de uma senha temporária).
+export async function changeOwnPassword(request, { currentPassword, newPassword }) {
+  const user = await currentUser(request, { allowPendingPassword: true });
+  if (!user) throw Object.assign(new Error("Sessão expirada. Entre novamente."), { status: 401 });
+  const rows = await sql()`SELECT * FROM agronexus_users WHERE id = ${user.id} LIMIT 1`;
+  const record = rows[0];
+  if (!record) throw Object.assign(new Error("Sessão expirada. Entre novamente."), { status: 401 });
+  if (!record.must_change_password && !(await passwordMatches(String(currentPassword || ""), record))) {
+    throw Object.assign(new Error("Senha atual incorreta."), { status: 400 });
+  }
+  const problem = passwordProblem(newPassword);
+  if (problem) throw Object.assign(new Error(problem), { status: 400 });
+  if (await passwordMatches(String(newPassword), record)) {
+    throw Object.assign(new Error("Escolha uma senha diferente da senha temporária."), { status: 400 });
+  }
+  const { passwordHash, passwordSalt } = await passwordRecord(String(newPassword));
+  const updated = await sql()`UPDATE agronexus_users
+    SET password_hash = ${passwordHash}, password_salt = ${passwordSalt}, must_change_password = FALSE, reset_requested_at = NULL
+    WHERE id = ${record.id}
+    RETURNING id, username, display_name, role, nucleus, tabs, must_change_password`;
+  // Mantém só a sessão atual: outras sessões abertas com a senha antiga são encerradas.
+  const token = cookieValue(request, "agronexus_session");
+  await sql()`DELETE FROM agronexus_sessions WHERE user_id = ${record.id} AND token_hash <> ${token ? tokenHash(token) : ""}`;
+  return publicUser(updated[0]);
+}
+
+// "Esqueci minha senha": registra o pedido para o administrador. A resposta é sempre a mesma,
+// exista ou não o login, para não revelar quais logins existem.
+export async function requestPasswordReset(username) {
+  await ensureSchema();
+  const normalized = normalizeUsername(username);
+  if (!normalized) return;
+  await sql()`UPDATE agronexus_users SET reset_requested_at = NOW()
+    WHERE username = ${normalized} AND (reset_requested_at IS NULL OR reset_requested_at < NOW() - INTERVAL '10 minutes')`;
+}
+
+export async function clearPasswordResetRequest(id) {
+  await ensureSchema();
+  await sql()`UPDATE agronexus_users SET reset_requested_at = NULL WHERE id = ${id}`;
+}
+
+export async function pendingPasswordResets() {
+  await ensureSchema();
+  const rows = await sql()`SELECT COUNT(*)::int AS count FROM agronexus_users WHERE reset_requested_at IS NOT NULL`;
+  return Number(rows[0]?.count || 0);
 }
 
 const loginPolicy = {
@@ -206,14 +304,18 @@ function tokenHash(token) {
   return createHash("sha256").update(token).digest("base64url");
 }
 
-export async function currentUser(request) {
+// Com senha temporária pendente, as APIs não reconhecem a sessão (só a troca de senha e o
+// próprio /api/auth, que passam allowPendingPassword).
+export async function currentUser(request, { allowPendingPassword = false } = {}) {
   await ensureSchema();
   const token = cookieValue(request, "agronexus_session");
   if (!token) return null;
-  const rows = await sql()`SELECT u.id, u.username, u.display_name, u.role, u.nucleus, u.tabs FROM agronexus_sessions s
+  const rows = await sql()`SELECT u.id, u.username, u.display_name, u.role, u.nucleus, u.tabs, u.must_change_password FROM agronexus_sessions s
     JOIN agronexus_users u ON u.id = s.user_id
     WHERE s.token_hash = ${tokenHash(token)} AND s.expires_at > NOW() LIMIT 1`;
-  return rows[0] ? publicUser(rows[0]) : null;
+  if (!rows[0]) return null;
+  if (rows[0].must_change_password && !allowPendingPassword) return null;
+  return publicUser(rows[0]);
 }
 
 export async function createSession(response, userId) {

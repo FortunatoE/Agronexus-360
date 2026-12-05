@@ -43,6 +43,6 @@ if (existing) {
   await sql`UPDATE agronexus_users SET display_name = ${displayName}, role = 'admin', password_hash = ${passwordHash}, password_salt = ${passwordSalt} WHERE id = ${existing.id}`;
   console.log("Administrador atualizado.");
 } else {
-  await createUser({ username, name: displayName, password, role: "admin" });
+  await createUser({ username, name: displayName, password, role: "admin", mustChangePassword: false });
   console.log("Administrador criado.");
 }

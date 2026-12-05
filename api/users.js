@@ -1,4 +1,4 @@
-import { createUser, currentUser, deleteUser, listUsers, sendError, updateUser } from "./_core.js";
+import { createUser, currentUser, deleteUser, listUsers, resetUserPassword, sendError, updateUser } from "./_core.js";
 
 export default async function handler(request, response) {
   try {
@@ -7,8 +7,9 @@ export default async function handler(request, response) {
     if (user.role !== "admin") return sendError(response, 403, "Apenas administradores podem gerenciar usuários.");
     if (request.method === "GET") return response.status(200).json({ users: await listUsers() });
     if (request.method === "POST") {
+      if (request.body?.action === "reset-password") return response.status(200).json(await resetUserPassword(request.body?.id));
       const { username, name, password, role, nucleus, tabs } = request.body || {};
-      return response.status(201).json({ user: await createUser({ username, name, password, nucleus, role, tabs }) });
+      return response.status(201).json(await createUser({ username, name, password, nucleus, role, tabs }));
     }
     if (request.method === "PATCH") {
       const { id, username, name, password, role, nucleus, tabs } = request.body || {};

@@ -148,6 +148,7 @@ import {
   PanelLeftOpen,
   Moon,
   PackageSearch,
+  KeyRound,
   Menu,
   Search,
   Settings,
@@ -217,8 +218,21 @@ type AppUser = {
   nucleus?: string;
   /** Guias liberadas; vazio = todas as do perfil. */
   tabs?: string[];
+  /** Entrou com senha temporária e ainda precisa escolher a própria. */
+  mustChangePassword?: boolean;
 };
-type ManagedUser = AppUser & { createdAt: string };
+/** Respostas das rotas de senha e de usuários. */
+type PasswordApiResult = {
+  error?: string;
+  message?: string;
+  user?: AppUser;
+  temporaryPassword?: string;
+};
+type ManagedUser = AppUser & {
+  createdAt: string;
+  /** Quando o usuário pediu nova senha pela tela de login. */
+  resetRequestedAt?: string | null;
+};
 type UserDraft = {
   id?: string;
   name: string;
@@ -3140,6 +3154,40 @@ function LoginScreen({
 }) {
   // Pessoas que pedem menos movimento no sistema veem o fundo parado e o destaque já no lugar.
   const reduceMotion = useReducedMotion();
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotSending, setForgotSending] = useState(false);
+  const [forgotMessage, setForgotMessage] = useState("");
+  const [forgotError, setForgotError] = useState("");
+
+  async function requestNewPassword() {
+    setForgotError("");
+    setForgotMessage("");
+    if (!username.trim()) {
+      setForgotError("Informe seu login acima para pedir uma nova senha.");
+      return;
+    }
+    setForgotSending(true);
+    try {
+      const response = await fetch("/api/auth", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "forgot-password", username: username.trim() }),
+      });
+      const result = (await response.json().catch(() => ({}))) as PasswordApiResult;
+      if (!response.ok) throw new Error(result.error || "Não foi possível enviar o pedido.");
+      setForgotMessage(
+        result.message || "Pedido enviado. Um administrador vai gerar uma nova senha de acesso para você.",
+      );
+    } catch (requestError) {
+      setForgotError(
+        requestError instanceof Error ? requestError.message : "Não foi possível enviar o pedido.",
+      );
+    } finally {
+      setForgotSending(false);
+    }
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <main className="relative isolate grid min-h-screen overflow-hidden bg-[#071a14]">
@@ -3211,6 +3259,52 @@ function LoginScreen({
               >
                 {loading ? "Entrando..." : "Entrar na plataforma"}
               </button>
+              {forgotOpen ? (
+                <div className="grid gap-2 rounded-xl border border-emerald-700/60 bg-emerald-950/40 p-3 text-sm text-emerald-50">
+                  <p className="leading-relaxed">
+                    Informe seu login no campo acima. O administrador recebe o aviso e gera uma senha temporária para você.
+                  </p>
+                  {forgotMessage ? (
+                    <p className="rounded-lg bg-emerald-300/15 px-3 py-2 text-emerald-100" role="status">
+                      {forgotMessage}
+                    </p>
+                  ) : null}
+                  {forgotError ? (
+                    <p className="rounded-lg bg-rose-950/50 px-3 py-2 text-rose-100" role="alert">
+                      {forgotError}
+                    </p>
+                  ) : null}
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      className="min-h-10 rounded-lg bg-emerald-300 px-3 text-sm font-bold text-emerald-950 transition hover:bg-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-wait disabled:opacity-70"
+                      disabled={forgotSending}
+                      onClick={() => void requestNewPassword()}
+                      type="button"
+                    >
+                      {forgotSending ? "Enviando..." : "Pedir nova senha"}
+                    </button>
+                    <button
+                      className="min-h-10 rounded-lg px-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      onClick={() => setForgotOpen(false)}
+                      type="button"
+                    >
+                      Voltar
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  className="justify-self-center rounded-md px-2 py-1 text-sm font-semibold text-emerald-100 underline-offset-4 transition hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  onClick={() => {
+                    setForgotOpen(true);
+                    setForgotMessage("");
+                    setForgotError("");
+                  }}
+                  type="button"
+                >
+                  Esqueci minha senha
+                </button>
+              )}
             </div>
           </form>
         </div>
@@ -3218,9 +3312,200 @@ function LoginScreen({
     </MotionConfig>
   );
 }
+const passwordFieldClass =
+  "rounded-xl border border-emerald-700/80 bg-emerald-950/60 px-3 py-3 text-base font-normal text-white outline-none placeholder:text-emerald-200/50 focus:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-300/60";
+
+/** Mesmas regras do servidor: mínimo de 8 caracteres, com letras e números. */
+function passwordRuleProblem(password: string) {
+  if (password.length < 8) return "A senha precisa ter pelo menos 8 caracteres.";
+  if (password.length > 128) return "A senha pode ter no máximo 128 caracteres.";
+  if (!/[A-Za-zÀ-ÿ]/.test(password) || !/[0-9]/.test(password))
+    return "Use letras e números na senha.";
+  return "";
+}
+
+function FirstAccessScreen({
+  name,
+  onSignOut,
+  onSubmit,
+  username,
+}: {
+  name: string;
+  onSignOut: () => void;
+  onSubmit: (password: string) => Promise<void>;
+  username: string;
+}) {
+  const reduceMotion = useReducedMotion();
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    const problem = passwordRuleProblem(password);
+    if (problem) return setError(problem);
+    if (password !== confirmation) return setError("As duas senhas não são iguais.");
+    setSaving(true);
+    try {
+      await onSubmit(password);
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Não foi possível salvar a nova senha.");
+      setSaving(false);
+    }
+  }
+
+  const firstName = name.split(" ")[0] || name;
+  return (
+    <MotionConfig reducedMotion="user">
+      <main className="relative isolate grid min-h-screen overflow-hidden bg-[#071a14]">
+        <AnimatedGradient
+          className="pointer-events-none"
+          config={reduceMotion ? loginGradientStill : loginGradient}
+          noise={loginGradientNoise}
+        />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,rgba(4,20,14,0.6)_75%)]" />
+        <div className="relative mx-auto grid min-h-screen w-full max-w-md content-center px-5 py-10">
+          <form
+            aria-labelledby="first-access-title"
+            className="login-card w-full rounded-3xl p-7 shadow-2xl sm:p-9"
+            onSubmit={submit}
+          >
+            <span className="grid size-11 place-items-center rounded-2xl bg-emerald-300 text-emerald-950">
+              <KeyRound aria-hidden="true" className="size-5" />
+            </span>
+            <h1 className="mt-5 text-2xl font-bold text-white" id="first-access-title">
+              Olá, {firstName}. Crie sua senha
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-emerald-100">
+              Você entrou com uma senha temporária. Escolha a senha que vai usar a partir de agora no login <strong className="font-semibold text-white">{username}</strong>.
+            </p>
+            <div className="mt-6 grid gap-4">
+              <input autoComplete="username" className="sr-only" readOnly tabIndex={-1} value={username} />
+              <label className="grid gap-1.5 text-sm font-semibold text-emerald-50">
+                Nova senha
+                <input
+                  aria-describedby="new-password-rule"
+                  autoComplete="new-password"
+                  className={passwordFieldClass}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                  type="password"
+                  value={password}
+                />
+              </label>
+              <p className="-mt-2.5 text-xs text-emerald-200/80" id="new-password-rule">
+                Pelo menos 8 caracteres, com letras e números.
+              </p>
+              <label className="grid gap-1.5 text-sm font-semibold text-emerald-50">
+                Repita a nova senha
+                <input
+                  autoComplete="new-password"
+                  className={passwordFieldClass}
+                  onChange={(event) => setConfirmation(event.target.value)}
+                  required
+                  type="password"
+                  value={confirmation}
+                />
+              </label>
+              {error ? (
+                <p className="rounded-xl border border-rose-400/30 bg-rose-950/40 px-3 py-2 text-sm text-rose-100" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              <button
+                className="mt-2 min-h-12 rounded-xl bg-emerald-300 px-4 text-sm font-bold text-emerald-950 transition hover:bg-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-950 disabled:cursor-wait disabled:opacity-70"
+                disabled={saving}
+                type="submit"
+              >
+                {saving ? "Salvando..." : "Salvar senha e entrar"}
+              </button>
+              <button
+                className="justify-self-center rounded-md px-2 py-1 text-sm font-semibold text-emerald-100 underline-offset-4 transition hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                onClick={onSignOut}
+                type="button"
+              >
+                Sair
+              </button>
+            </div>
+          </form>
+        </div>
+      </main>
+    </MotionConfig>
+  );
+}
+function PasswordStatusBadge({ user }: { user: ManagedUser }) {
+  if (user.resetRequestedAt)
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+        title={`Pediu nova senha em ${formatDateTime(user.resetRequestedAt)}. Gere uma senha temporária para a pessoa.`}
+      >
+        <KeyRound aria-hidden="true" className="size-3" />
+        Pediu nova senha
+      </span>
+    );
+  if (user.mustChangePassword)
+    return (
+      <span
+        className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600"
+        title="Ainda não escolheu a própria senha: vai trocar no próximo acesso."
+      >
+        Senha temporária
+      </span>
+    );
+  return null;
+}
+
+function IssuedPasswordNotice({
+  issued,
+  onClose,
+}: {
+  issued: { name: string; username: string; password: string };
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(issued.password);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
+      <p className="font-semibold">Senha temporária de {issued.name}</p>
+      <p className="mt-1 text-xs leading-relaxed">
+        Entregue ao usuário (login <strong>{issued.username}</strong>). Ela aparece só agora; no primeiro acesso a pessoa cria a própria senha.
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <code className="rounded-lg border border-amber-200 bg-white px-3 py-1.5 font-mono text-base font-bold tracking-wider text-slate-900">
+          {issued.password}
+        </code>
+        <button
+          className="rounded-lg border border-current/30 px-3 py-1.5 text-xs font-bold"
+          onClick={() => void copy()}
+          type="button"
+        >
+          {copied ? "Copiada" : "Copiar"}
+        </button>
+        <button
+          className="rounded-lg px-3 py-1.5 text-xs font-bold"
+          onClick={onClose}
+          type="button"
+        >
+          Ocultar
+        </button>
+      </div>
+    </div>
+  );
+}
 function Navigation({
   active,
   alertCount,
+  passwordResetCount = 0,
   items,
   lastUpdatedAt,
   onSelect,
@@ -3235,6 +3520,8 @@ function Navigation({
   onToggleCollapsed: () => void;
   active: string;
   alertCount: number;
+  /** Pedidos de nova senha aguardando o administrador. */
+  passwordResetCount?: number;
   items: readonly (typeof nav)[number][];
   lastUpdatedAt?: string;
   onSelect: (value: string) => void;
@@ -3326,6 +3613,15 @@ function Navigation({
                 {label === "Alertas" && alertCount ? (
                   <span className={cn("rounded-full bg-rose-500 font-bold text-white", collapsed ? "absolute right-1 top-0.5 size-2" : "px-2 py-0.5 text-[10px]")}>
                     {collapsed ? null : alertCount > 99 ? "99+" : alertCount}
+                  </span>
+                ) : null}
+                {label === "Usuários" && passwordResetCount ? (
+                  <span
+                    aria-label={`${passwordResetCount} pedido(s) de nova senha`}
+                    className={cn("rounded-full bg-amber-400 font-bold text-amber-950", collapsed ? "absolute right-1 top-0.5 size-2" : "px-2 py-0.5 text-[10px]")}
+                    title="Pedidos de nova senha"
+                  >
+                    {collapsed ? null : passwordResetCount}
                   </span>
                 ) : null}
               </button>
@@ -4236,6 +4532,14 @@ export default function Home() {
   const [userDraft, setUserDraft] = useState<UserDraft>(emptyUserDraft);
   const [userManagerLoading, setUserManagerLoading] = useState(false);
   const [userManagerMessage, setUserManagerMessage] = useState("");
+  /** Quantos usuários pediram nova senha (só para administradores). */
+  const [passwordResets, setPasswordResets] = useState(0);
+  /** Senha temporária recém-gerada, mostrada uma única vez ao administrador. */
+  const [issuedPassword, setIssuedPassword] = useState<{
+    name: string;
+    username: string;
+    password: string;
+  } | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const [evaluationDate, setEvaluationDate] = useState(() =>
     dateKey(new Date()),
@@ -4570,10 +4874,15 @@ export default function Home() {
       try {
         const response = await fetch("/api/auth", { credentials: "include" });
         if (!response.ok) throw new Error("Não foi possível validar a sessão.");
-        const result = (await response.json()) as { user?: AppUser | null };
+        const result = (await response.json()) as {
+          user?: AppUser | null;
+          passwordResets?: number;
+        };
         if (result.user) {
           setCurrentUser(result.user);
-          await hydrateCentralWorkspace();
+          setPasswordResets(Number(result.passwordResets) || 0);
+          // Com senha temporária, a base só é aberta depois que a pessoa escolhe a própria senha.
+          if (!result.user.mustChangePassword) await hydrateCentralWorkspace();
         }
       } catch (error) {
         if (active)
@@ -4719,6 +5028,78 @@ export default function Home() {
       return !current;
     });
 
+  async function refreshPasswordResets() {
+    try {
+      const response = await fetch("/api/auth", { credentials: "include" });
+      if (!response.ok) return;
+      const result = (await response.json()) as { passwordResets?: number };
+      setPasswordResets(Number(result.passwordResets) || 0);
+    } catch {
+      // O aviso é só informativo: sem conexão, fica o último número conhecido.
+    }
+  }
+
+  async function completeFirstAccess(newPassword: string) {
+    const response = await fetch("/api/auth", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "change-password", newPassword }),
+    });
+    const result = (await response.json().catch(() => ({}))) as PasswordApiResult;
+    if (!response.ok || !result.user)
+      throw new Error(result.error || "Não foi possível salvar a nova senha.");
+    const user = result.user as AppUser;
+    setStorageReady(false);
+    setCurrentUser(user);
+    try {
+      await hydrateCentralWorkspace();
+      if (user.role === "admin") void refreshPasswordResets();
+    } catch (error) {
+      setPersistenceError(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível iniciar a base central.",
+      );
+    } finally {
+      setStorageReady(true);
+    }
+  }
+
+  async function resetManagedUserPassword(user: ManagedUser) {
+    if (
+      !window.confirm(
+        `Gerar uma nova senha temporária para ${user.name}? A senha atual deixa de funcionar e a pessoa será desconectada.`,
+      )
+    )
+      return;
+    setUserManagerMessage("");
+    setIssuedPassword(null);
+    setUserManagerLoading(true);
+    try {
+      const response = await fetch("/api/users", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset-password", id: user.id }),
+      });
+      const result = (await response.json().catch(() => ({}))) as PasswordApiResult;
+      if (!response.ok || !result.temporaryPassword)
+        throw new Error(result.error || "Não foi possível gerar a senha.");
+      setIssuedPassword({
+        name: user.name,
+        username: user.username,
+        password: result.temporaryPassword,
+      });
+      await loadManagedUsers();
+    } catch (error) {
+      setUserManagerMessage(
+        error instanceof Error ? error.message : "Não foi possível gerar a senha.",
+      );
+      setUserManagerLoading(false);
+    }
+  }
+
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoggingIn(true);
@@ -4737,8 +5118,12 @@ export default function Home() {
       if (!response.ok || !result.user)
         throw new Error(result.error || "Não foi possível entrar.");
       setStorageReady(false);
-      setCurrentUser(result.user as AppUser);
-      await hydrateCentralWorkspace();
+      const signedUser = result.user as AppUser;
+      setCurrentUser(signedUser);
+      if (!signedUser.mustChangePassword) {
+        await hydrateCentralWorkspace();
+        if (signedUser.role === "admin") void refreshPasswordResets();
+      }
       setLoginPassword("");
       setStorageReady(true);
     } catch (error) {
@@ -4762,7 +5147,9 @@ export default function Home() {
         throw new Error(
           result.error || "Não foi possível carregar os usuários.",
         );
-      setManagedUsers(Array.isArray(result.users) ? result.users : []);
+      const users: ManagedUser[] = Array.isArray(result.users) ? result.users : [];
+      setManagedUsers(users);
+      setPasswordResets(users.filter((user) => user.resetRequestedAt).length);
     } catch (error) {
       setUserManagerMessage(
         error instanceof Error
@@ -4782,10 +5169,7 @@ export default function Home() {
   async function saveManagedUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setUserManagerMessage("");
-    if (!userDraft.id && !userDraft.password.trim()) {
-      setUserManagerMessage("Informe uma senha para a nova conta.");
-      return;
-    }
+    setIssuedPassword(null);
     setUserManagerLoading(true);
     try {
       const response = await fetch("/api/users", {
@@ -4798,13 +5182,22 @@ export default function Home() {
           tabs: userDraft.role === "admin" ? [] : userDraft.tabs,
         }),
       });
-      const result = await response.json().catch(() => ({}));
+      const result = (await response.json().catch(() => ({}))) as PasswordApiResult;
       if (!response.ok)
         throw new Error(result.error || "Não foi possível salvar o usuário.");
       setUserDraft(emptyUserDraft);
       setUserManagerMessage(
         userDraft.id ? "Usuário atualizado." : "Usuário criado.",
       );
+      // Toda senha definida pelo administrador é provisória: a pessoa troca no primeiro acesso.
+      const savedUser = (result.user || {}) as Partial<AppUser>;
+      const provisional = result.temporaryPassword || userDraft.password.trim();
+      if (provisional)
+        setIssuedPassword({
+          name: savedUser.name || userDraft.name,
+          username: savedUser.username || userDraft.username,
+          password: provisional,
+        });
       await loadManagedUsers();
     } catch (error) {
       setUserManagerMessage(
@@ -19324,6 +19717,17 @@ export default function Home() {
             deles. O Acompanhamento permanece comparativo e geral.
           </p>
         </div>
+        {passwordResets > 0 ? (
+          <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900" role="status">
+            <KeyRound aria-hidden="true" className="size-4 shrink-0" />
+            {passwordResets === 1
+              ? "1 usuário pediu nova senha. Clique na chave da linha marcada para gerar uma senha temporária."
+              : `${passwordResets} usuários pediram nova senha. Clique na chave das linhas marcadas para gerar senhas temporárias.`}
+          </div>
+        ) : null}
+        {issuedPassword ? (
+          <IssuedPasswordNotice issued={issuedPassword} key={issuedPassword.password} onClose={() => setIssuedPassword(null)} />
+        ) : null}
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_360px]">
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
@@ -19358,7 +19762,10 @@ export default function Home() {
                   {managedUsers.map((user) => (
                     <tr key={user.id}>
                       <td className="px-4 py-4 font-semibold text-slate-800">
-                        {user.name}
+                        <span className="flex flex-wrap items-center gap-2">
+                          {user.name}
+                          <PasswordStatusBadge user={user} />
+                        </span>
                       </td>
                       <td className="px-4 py-4 text-slate-600">
                         {user.username}
@@ -19382,6 +19789,25 @@ export default function Home() {
                       </td>
                       <td className="px-4 py-4">
                         <div className="flex gap-2">
+                          <button
+                            className={cn(
+                              "grid size-8 shrink-0 place-items-center rounded-lg border disabled:opacity-40",
+                              user.resetRequestedAt
+                                ? "border-amber-300 bg-amber-50 text-amber-900"
+                                : "border-slate-300 text-slate-700",
+                            )}
+                            disabled={user.id === currentUser.id || userManagerLoading}
+                            onClick={() => void resetManagedUserPassword(user)}
+                            title={
+                              user.id === currentUser.id
+                                ? "Para trocar a sua própria senha, use Editar."
+                                : "Gera uma senha temporária. A pessoa escolhe a própria senha no próximo acesso."
+                            }
+                            type="button"
+                          >
+                            <KeyRound aria-hidden="true" className="size-3.5" />
+                            <span className="sr-only">Gerar nova senha para {user.name}</span>
+                          </button>
                           <button
                             className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700"
                             onClick={() => editManagedUser(user)}
@@ -19554,7 +19980,7 @@ export default function Home() {
                 )}
               </fieldset>
               <label className="grid gap-1 text-xs font-bold text-slate-600">
-                {userDraft.id ? "Nova senha (opcional)" : "Senha inicial"}
+                {userDraft.id ? "Nova senha temporária (opcional)" : "Senha de primeiro acesso (opcional)"}
                 <input
                   autoComplete="new-password"
                   className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
@@ -19565,10 +19991,15 @@ export default function Home() {
                       password: event.target.value,
                     }))
                   }
-                  required={!userDraft.id}
+                  placeholder={userDraft.id ? "Manter senha atual" : "Em branco: gerada automaticamente"}
                   type="password"
                   value={userDraft.password}
                 />
+                <span className="text-[11px] font-normal leading-relaxed text-slate-500">
+                  {userDraft.id
+                    ? "Ao preencher, a pessoa é desconectada e escolhe a própria senha no próximo acesso."
+                    : "A pessoa entra com esta senha e escolhe a própria no primeiro acesso."}
+                </span>
               </label>
             </div>
             {userManagerMessage ? (
@@ -19741,6 +20172,15 @@ export default function Home() {
         username={loginUsername}
       />
     );
+  if (currentUser.mustChangePassword)
+    return (
+      <FirstAccessScreen
+        name={currentUser.name}
+        onSignOut={() => void signOut({ discardUnsaved: true })}
+        onSubmit={completeFirstAccess}
+        username={currentUser.username}
+      />
+    );
 
   return (
     <main
@@ -19750,6 +20190,7 @@ export default function Home() {
       <Navigation
         active={active}
         alertCount={operationalAlerts.length + farol.alert}
+        passwordResetCount={currentUser.role === "admin" ? passwordResets : 0}
         items={visibleNav}
         lastUpdatedAt={latestDataUpdate}
         onSelect={setActive}
@@ -19849,6 +20290,23 @@ export default function Home() {
             <div className="mb-5 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-950" role="alert">
               <strong>Uma versão antiga do site gravou na base em {formatDateTime(legacyChangedAt)}.</strong>{" "}
               Essas alterações não aparecem aqui. Fale com quem administra a plataforma antes de importar ou editar dados.
+            </div>
+          ) : null}
+          {currentUser.role === "admin" && passwordResets > 0 && active !== "Usuários" ? (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
+              <p className="flex items-center gap-2 font-semibold">
+                <KeyRound aria-hidden="true" className="size-4 shrink-0" />
+                {passwordResets === 1
+                  ? "1 usuário esqueceu a senha e aguarda uma nova senha temporária."
+                  : `${passwordResets} usuários esqueceram a senha e aguardam uma nova senha temporária.`}
+              </p>
+              <button
+                className="rounded-lg border border-current/30 px-3 py-1.5 text-xs font-bold"
+                onClick={() => setActive("Usuários")}
+                type="button"
+              >
+                Abrir usuários
+              </button>
             </div>
           ) : null}
           {content}

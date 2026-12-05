@@ -76,8 +76,8 @@ before(async () => {
   await sql`INSERT INTO agronexus_platform_workspace (workspace_key, payload) VALUES ('operacional', ${JSON.stringify(encode(legacy))}::jsonb)`;
   // Linha velha, como as que sobraram do teste de 25/11: precisa ser ignorada.
   await sql`INSERT INTO agronexus_platform_workspace (workspace_key, payload) VALUES ('section:premises', ${JSON.stringify(encode({ tolerance: "VELHO" }))}::jsonb)`;
-  await core.createUser({ username: "teste.admin", name: "Admin Teste", role: "admin", password });
-  await core.createUser({ username: "teste.operador", name: "Operador Teste", role: "viewer", nucleus: "NC-NORTE", password });
+  await core.createUser({ username: "teste.admin", name: "Admin Teste", role: "admin", password, mustChangePassword: false });
+  await core.createUser({ username: "teste.operador", name: "Operador Teste", role: "viewer", nucleus: "NC-NORTE", password, mustChangePassword: false });
   admin = await signedIn("teste.admin");
   operator = await signedIn("teste.operador");
 });
@@ -196,7 +196,7 @@ test("importação na tela soma fontes à versão atual, sem conflito com o Powe
 });
 
 test("login bloqueia depois de cinco falhas, mesmo com a senha certa", { skip }, async () => {
-  await core.createUser({ username: "teste.bloqueio", password });
+  await core.createUser({ username: "teste.bloqueio", password, mustChangePassword: false });
   for (let attempt = 0; attempt < 5; attempt += 1) assert.equal((await login("teste.bloqueio", "errada", "10.0.0.2")).status, 401);
   const locked = await login("teste.bloqueio", password, "10.0.0.3");
   assert.equal(locked.status, 429);
