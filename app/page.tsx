@@ -12,6 +12,7 @@ import {
 } from "react";
 import { confirmLeaveEdits } from "@/lib/unsaved-edits";
 import AnimatedGradient from "@/components/animated-gradient";
+import { Spinner } from "@/components/ui/spinner";
 import { HighlightedText } from "@/components/highlighted-text";
 import { MotionConfig, useReducedMotion } from "motion/react";
 import {
@@ -2951,29 +2952,38 @@ function Empty({
     </div>
   );
 }
+// Tela de carregamento: gradiente verde animado (o mesmo do login) e o spinner no cartão de vidro.
+// fullScreen ocupa a janela (entrada na plataforma); sem ele, ocupa a área de conteúdo.
 function ContentLoading({
   detail = "Lendo arquivos, conciliando materiais e atualizando os visuais.",
+  fullScreen = false,
 }: {
   detail?: string;
+  fullScreen?: boolean;
 }) {
+  const reduceMotion = useReducedMotion();
   return (
     <section
       aria-busy="true"
       aria-live="polite"
-      className="content-loading grid min-h-[min(68vh,620px)] place-items-center rounded-3xl p-5"
+      className={cn(
+        "relative isolate grid place-items-center overflow-hidden bg-[#071a14] p-5",
+        fullScreen ? "min-h-screen" : "min-h-[min(68vh,620px)] rounded-3xl",
+      )}
       role="status"
     >
-      <div className="content-loading-card w-full max-w-sm rounded-3xl p-8 text-center shadow-2xl">
-        <div aria-hidden="true" className="pacman-scene mx-auto">
-          <svg className="pacman-loader" viewBox="0 0 64 64">
-            <path className="pacman-jaw-upper" d="M4 32 A28 28 0 0 1 60 32 Z" />
-            <path className="pacman-jaw-lower" d="M60 32 A28 28 0 0 1 4 32 Z" />
-          </svg>
-          <span className="pacman-dot pacman-dot-one" />
-          <span className="pacman-dot pacman-dot-two" />
-          <span className="pacman-dot pacman-dot-three" />
-        </div>
-        <p className="mt-7 text-[11px] font-bold uppercase tracking-[.18em] text-emerald-300">
+      <AnimatedGradient
+        className="pointer-events-none"
+        config={reduceMotion ? loginGradientStill : loginGradient}
+        noise={loginGradientNoise}
+        radius={fullScreen ? "0px" : "1.5rem"}
+      />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,rgba(4,20,14,0.55)_75%)]" />
+      <div className="content-loading-card relative w-full max-w-sm rounded-3xl p-8 text-center shadow-2xl">
+        <span className="mx-auto grid size-16 place-items-center rounded-2xl bg-emerald-300/15 ring-1 ring-emerald-300/30">
+          <Spinner className="size-9 text-emerald-300" speed={reduceMotion ? "slow" : "normal"} />
+        </span>
+        <p className="mt-6 text-[11px] font-bold uppercase tracking-[.18em] text-emerald-300">
           AgroNexus 360°
         </p>
         <h2 className="mt-2 text-2xl font-bold tracking-tight text-white">
@@ -19482,8 +19492,8 @@ export default function Home() {
 
   if (!authReady || (currentUser && !storageReady))
     return (
-      <main className="login-screen grid min-h-screen place-items-center p-5">
-        <ContentLoading detail="Conectando à base central e preparando seu ambiente." />
+      <main>
+        <ContentLoading detail="Conectando à base central e preparando seu ambiente." fullScreen />
       </main>
     );
   if (!currentUser)
