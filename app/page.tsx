@@ -144,6 +144,8 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Moon,
   PackageSearch,
   Menu,
@@ -3226,7 +3228,11 @@ function Navigation({
   signingOut,
   userName,
   userRole,
+  collapsed,
+  onToggleCollapsed,
 }: {
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   active: string;
   alertCount: number;
   items: readonly (typeof nav)[number][];
@@ -3238,19 +3244,37 @@ function Navigation({
   userRole: string;
 }) {
   return (
-    <aside className="command-sidebar fixed inset-y-0 left-0 z-20 hidden w-[264px] flex-col border-r border-emerald-950 bg-emerald-950 px-4 py-4 text-emerald-50 lg:flex">
-      <div className="px-3 pb-3">
-        <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-300 text-emerald-950">
+    <aside
+      className={cn(
+        "command-sidebar fixed inset-y-0 left-0 z-20 hidden flex-col border-r border-emerald-950 bg-emerald-950 py-4 text-emerald-50 transition-[width] duration-200 lg:flex",
+        collapsed ? "w-[76px] px-2" : "w-[264px] px-4",
+      )}
+    >
+      <div className={cn("pb-3", collapsed ? "px-1" : "px-3")}>
+        <div className={cn("flex items-center gap-3", collapsed && "flex-col")}>
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-300 text-emerald-950">
             <Sprout className="h-5 w-5" />
           </div>
-          <div>
-            <p className="text-sm font-bold tracking-tight">AgroNexus</p>
-            <p className="text-[10px] font-semibold tracking-[.12em] text-emerald-300">
-              PLANEJAMENTO 360°
-            </p>
-          </div>
+          {collapsed ? null : (
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold tracking-tight">AgroNexus</p>
+              <p className="whitespace-nowrap text-[10px] font-semibold tracking-[.08em] text-emerald-300">
+                PLANEJAMENTO 360°
+              </p>
+            </div>
+          )}
+          <button
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expandir menu" : "Recolher menu"}
+            className="grid size-9 shrink-0 place-items-center rounded-lg text-emerald-200 hover:bg-emerald-900 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300"
+            onClick={onToggleCollapsed}
+            title={collapsed ? "Expandir menu" : "Recolher menu"}
+            type="button"
+          >
+            {collapsed ? <PanelLeftOpen aria-hidden="true" className="h-4 w-4" /> : <PanelLeftClose aria-hidden="true" className="h-4 w-4" />}
+          </button>
         </div>
+        {collapsed ? null : (
         <div className="mt-3 border-t border-emerald-800 pt-2">
           <p className="text-[10px] font-semibold tracking-[.1em] text-emerald-300">
             BASE OPERACIONAL
@@ -3261,37 +3285,47 @@ function Navigation({
               : "Aguardando primeira importação"}
           </p>
         </div>
+        )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-        <p className="px-3 pb-2 text-[10px] font-bold tracking-[.12em] text-emerald-300">
-          ANÁLISE
-        </p>
+      <div className={cn("min-h-0 flex-1 overflow-y-auto", collapsed ? "overflow-x-hidden" : "pr-1")}>
+        {collapsed ? null : (
+          <p className="px-3 pb-2 text-[10px] font-bold tracking-[.12em] text-emerald-300">
+            ANÁLISE
+          </p>
+        )}
         <div className="space-y-0.5">
           {items.map(([label, Icon], index) => (
             <Fragment key={label}>
               {index > 0 && navSection(label) !== navSection(items[index - 1][0]) ? (
-                <p className="px-3 pb-1 pt-3 text-[10px] font-bold tracking-[.12em] text-emerald-300">
-                  {navSection(label)}
-                </p>
+                collapsed ? (
+                  <div aria-hidden="true" className="mx-3 my-2 border-t border-emerald-800" />
+                ) : (
+                  <p className="px-3 pb-1 pt-3 text-[10px] font-bold tracking-[.12em] text-emerald-300">
+                    {navSection(label)}
+                  </p>
+                )
               ) : null}
               <button
                 className={cn(
-                  "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm font-semibold transition",
+                  "relative flex w-full items-center gap-3 rounded-xl py-2 text-left text-sm font-semibold transition",
+                  collapsed ? "justify-center px-0" : "justify-between px-3",
                   active === label
                     ? "bg-emerald-300 text-emerald-950 shadow-sm"
                     : "text-emerald-100 hover:bg-emerald-900",
                 )}
                 aria-current={active === label ? "page" : undefined}
+                aria-label={collapsed ? label : undefined}
                 onClick={() => onSelect(label)}
+                title={collapsed ? label : undefined}
                 type="button"
               >
                 <span className="flex items-center gap-3">
-                  <Icon className="h-4 w-4" />
-                  {label}
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {collapsed ? null : label}
                 </span>
                 {label === "Alertas" && alertCount ? (
-                  <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-bold text-white">
-                    {alertCount > 99 ? "99+" : alertCount}
+                  <span className={cn("rounded-full bg-rose-500 font-bold text-white", collapsed ? "absolute right-1 top-0.5 size-2" : "px-2 py-0.5 text-[10px]")}>
+                    {collapsed ? null : alertCount > 99 ? "99+" : alertCount}
                   </span>
                 ) : null}
               </button>
@@ -3299,20 +3333,23 @@ function Navigation({
           ))}
         </div>
       </div>
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-emerald-800 px-3 pt-2">
-        <div className="min-w-0">
-          <p className="truncate text-xs font-bold text-emerald-50">{userName}</p>
-          <p className="text-[11px] text-emerald-300">{userRole}</p>
-        </div>
+      <div className={cn("mt-2 flex items-center gap-2 border-t border-emerald-800 pt-2", collapsed ? "justify-center px-0" : "justify-between px-3")}>
+        {collapsed ? null : (
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold text-emerald-50">{userName}</p>
+            <p className="text-[11px] text-emerald-300">{userRole}</p>
+          </div>
+        )}
         <button
           aria-label="Sair da plataforma"
           className="flex shrink-0 items-center gap-2 rounded-lg border border-emerald-700 px-3 py-2 text-xs font-bold text-emerald-50 hover:bg-emerald-900 disabled:opacity-60"
           disabled={signingOut}
           onClick={onSignOut}
+          title={collapsed ? `${userName} · Sair` : undefined}
           type="button"
         >
           <LogOut aria-hidden="true" className="h-4 w-4" />
-          {signingOut ? "Saindo…" : "Sair"}
+          {collapsed ? null : signingOut ? "Saindo…" : "Sair"}
         </button>
       </div>
     </aside>
@@ -4654,6 +4691,24 @@ export default function Home() {
     setAlertNucleusFilter(homeNucleus);
     setTaskNucleusFilter(homeNucleus);
   }, [active, homeNucleus]);
+
+  // Menu lateral recolhido (só ícones); a escolha fica guardada neste navegador.
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try {
+      return typeof window !== "undefined" && window.localStorage.getItem("agronexus.navCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleNavCollapsed = () =>
+    setNavCollapsed((current) => {
+      try {
+        window.localStorage.setItem("agronexus.navCollapsed", current ? "0" : "1");
+      } catch {
+        // Navegador sem armazenamento local: vale só nesta sessão.
+      }
+      return !current;
+    });
 
   const toggleTheme = () =>
     setDark((current) => {
@@ -19702,8 +19757,10 @@ export default function Home() {
         signingOut={signingOut}
         userName={currentUser?.name || ""}
         userRole={roleLabel(currentUser?.role)}
+        collapsed={navCollapsed}
+        onToggleCollapsed={toggleNavCollapsed}
       />
-      <div className="lg:pl-[264px]">
+      <div className={cn("transition-[padding] duration-200", navCollapsed ? "lg:pl-[76px]" : "lg:pl-[264px]")}>
         <header className="command-header sticky top-0 z-10 flex min-h-[64px] items-center justify-between gap-3 border-b border-emerald-950/10 bg-[#f8faf6]/95 px-4 py-2.5 lg:min-h-[72px] lg:px-9">
           <div className="flex min-w-0 items-center gap-2">
             <button
