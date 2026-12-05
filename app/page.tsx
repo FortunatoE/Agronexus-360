@@ -13,6 +13,7 @@ import {
 import { confirmLeaveEdits } from "@/lib/unsaved-edits";
 import AnimatedGradient from "@/components/animated-gradient";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { HighlightedText } from "@/components/highlighted-text";
 import { MotionConfig, useReducedMotion } from "motion/react";
 import {
@@ -1383,6 +1384,51 @@ function Qty({ value, unit }: { value: number; unit?: string }) {
       {formatNumber(value)}
       {unit ? <span className="ml-1 text-[11px] font-medium text-slate-400">{unitLabel(unit)}</span> : null}
     </>
+  );
+}
+// Saldo verde de material com conversão de dose: o tooltip explica que é o mesmo ativo em outra
+// concentração e que o valor é o saldo físico convertido para o material padrão.
+function ConversionTooltip({
+  children,
+  materials,
+  row,
+}: {
+  children: React.ReactNode;
+  materials: Map<string, { physical: number; converted: number }>;
+  row: { active: string; standardMaterial: string; unit: string };
+}) {
+  const unit = row.unit ? ` ${unitLabel(row.unit)}` : "";
+  const items = [...materials];
+  const names = items.map(([name]) => name);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} e ${names.at(-1)}` : names[0] || "Este material";
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          aria-label={`Saldo convertido para ${row.standardMaterial}. Ver explicação da conversão.`}
+          className="inline-flex cursor-help items-center gap-1 rounded-md bg-emerald-100 px-2 py-1 font-bold text-emerald-900 underline decoration-emerald-400 decoration-dotted underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700"
+          type="button"
+        >
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs px-3 py-2 text-left text-xs leading-relaxed" side="top" sideOffset={6}>
+        <p>
+          <strong>{list}</strong> {names.length > 1 ? "possuem" : "possui"} conversão de dose: é o mesmo ativo
+          {row.active && row.active !== "Não conciliado" ? ` (${row.active})` : ""}, porém com outra concentração.
+        </p>
+        <p className="mt-1">
+          O saldo em verde é o saldo desse material convertido para o <strong>{row.standardMaterial}</strong>, para comparar com o planejado.
+        </p>
+        <ul className="mt-1.5 space-y-0.5 opacity-80">
+          {items.map(([name, item]) => (
+            <li key={name}>
+              {name}: {formatNumber(item.physical)}{unit} físico = {formatNumber(item.converted)}{unit} de {row.standardMaterial}
+            </li>
+          ))}
+        </ul>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 function sharedUnit(rows: { unit: string }[]) {
@@ -4783,7 +4829,13 @@ export default function Home() {
   const stockConversionBalances = useMemo(() => {
     const balances = new Map<
       string,
-      { converted: number; physical: number; hasConversion: boolean }
+      {
+        converted: number;
+        physical: number;
+        hasConversion: boolean;
+        /** Materiais em estoque convertidos para o material padrão: físico e equivalente. */
+        materials: Map<string, { physical: number; converted: number }>;
+      }
     >();
     stockRows.forEach((row) => {
       const product = productFor(row, "stock", dimensions);
@@ -4798,10 +4850,17 @@ export default function Home() {
         converted: 0,
         physical: 0,
         hasConversion: false,
+        materials: new Map<string, { physical: number; converted: number }>(),
       };
       current.converted += converted;
       current.physical += physical;
-      current.hasConversion ||= Math.abs(physical - converted) > 0.000_001;
+      if (Math.abs(physical - converted) > 0.000_001) {
+        current.hasConversion = true;
+        const item = current.materials.get(product.rawName) || { physical: 0, converted: 0 };
+        item.physical += physical;
+        item.converted += converted;
+        current.materials.set(product.rawName, item);
+      }
       balances.set(id, current);
     });
     return balances;
@@ -11720,6 +11779,7 @@ export default function Home() {
             Exportar Excel
           </button>
         </div>
+        <TooltipProvider delayDuration={150}>
         <div className="table-scroll rounded-2xl border border-slate-200 bg-white">
           <table className="w-full min-w-[1300px] text-left text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
@@ -11806,9 +11866,9 @@ export default function Home() {
                           <td className="px-3 py-3">
                             {conversion?.hasConversion ? (
                               <>
-                                <span className="inline-flex rounded-md bg-emerald-100 px-2 py-1 font-bold text-emerald-900">
+                                <ConversionTooltip materials={conversion.materials} row={row}>
                                   <Qty unit={row.unit} value={convertedBalance} />
-                                </span>
+                                </ConversionTooltip>
                                 <span className="mt-1 block text-[11px] text-slate-500">
                                   saldo físico:{" "}
                                   {formatNumber(conversion.physical)}
@@ -11903,6 +11963,7 @@ export default function Home() {
             </tbody>
           </table>
         </div>
+        </TooltipProvider>
         </>
         ) : null}
         {monitoringView === "semPlanejamento" ? (
