@@ -10,7 +10,7 @@
 //   GET &purchases=1                  → pedidos SAP de fertilizantes/corretivos e centro → núcleo (controle)
 //   POST { action: "save", doc, payload, baseRevision }
 import { currentUser, decodeSectionPayload, encodeSectionPayload, ensureSchema, readWorkspaceValues, sendError, sql } from "./_core.js";
-import { canSeePreview } from "../lib/feature-access.mjs";
+import { canEditPlanning, canSeePreview } from "../lib/feature-access.mjs";
 import { PlanningDocValidationError, diffPlanningDoc, isPlanningModule, moduleInfo, normalizePlanningDoc, purchaseLines } from "./_generated/planning-sheets.mjs";
 import { loginsByName } from "./_manejo.js";
 
@@ -176,7 +176,7 @@ export async function planningDocHandler(request, response, url) {
       response.setHeader("Allow", "GET, POST");
       return sendError(response, 405, "Método não permitido.");
     }
-    if (user.role !== "admin") return sendError(response, 403, "Apenas administradores podem alterar o planejamento.");
+    if (!canEditPlanning(user)) return sendError(response, 403, "Apenas administradores e coordenadores de produção podem alterar o planejamento.");
     const body = await jsonBody(request);
     if (body.action !== "save") return sendError(response, 400, "Ação inválida.");
     if (body.baseRevision === undefined || body.baseRevision === null) return sendError(response, 400, "Versão de referência ausente.");

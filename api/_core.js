@@ -1,3 +1,4 @@
+import { normalizeRole } from "../lib/feature-access.mjs";
 import { neon } from "@neondatabase/serverless";
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -105,7 +106,7 @@ export async function createUser({ username, name, role = "viewer", nucleus = ""
   const { passwordHash, passwordSalt } = await passwordRecord(password);
   const id = `usr_${randomBytes(12).toString("base64url")}`;
   const rows = await sql()`INSERT INTO agronexus_users (id, username, display_name, role, nucleus, password_hash, password_salt)
-    VALUES (${id}, ${normalized}, ${String(name || normalized).trim()}, ${role === "admin" ? "admin" : "viewer"}, ${String(nucleus || "").trim()}, ${passwordHash}, ${passwordSalt})
+    VALUES (${id}, ${normalized}, ${String(name || normalized).trim()}, ${normalizeRole(role)}, ${String(nucleus || "").trim()}, ${passwordHash}, ${passwordSalt})
     RETURNING id, username, display_name, role, nucleus`;
   return publicUser(rows[0]);
 }
@@ -120,7 +121,7 @@ export async function updateUser({ id, username, name, password, role, nucleus =
   const current = await sql()`SELECT * FROM agronexus_users WHERE id = ${String(id || "")} LIMIT 1`;
   const target = current[0];
   if (!target) throw new Error("Usuário não encontrado.");
-  const nextRole = role === "admin" ? "admin" : "viewer";
+  const nextRole = normalizeRole(role);
   if (target.role === "admin" && nextRole !== "admin" && await administratorCount() <= 1) throw new Error("Mantenha pelo menos um administrador ativo.");
   const normalized = normalizeUsername(username);
   if (!normalized) throw new Error("Informe o login.");

@@ -8,7 +8,7 @@ export default async function handler(request, response) {
     if (request.method === "GET") return response.status(200).json({ users: await listUsers() });
     if (request.method === "POST") {
       const { username, name, password, role, nucleus } = request.body || {};
-      return response.status(201).json({ user: await createUser({ username, name, password, nucleus, role: role === "admin" ? "admin" : "viewer" }) });
+      return response.status(201).json({ user: await createUser({ username, name, password, nucleus, role }) });
     }
     if (request.method === "PATCH") {
       const { id, username, name, password, role, nucleus } = request.body || {};

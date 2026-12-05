@@ -7,7 +7,7 @@
 //   GET &version=<n>      → conteúdo de uma versão (para restaurar)
 //   POST { action: "save", base, baseRevision }
 import { currentUser, decodeSectionPayload, encodeSectionPayload, ensureSchema, sendError, sql } from "./_core.js";
-import { canSeePreview } from "../lib/feature-access.mjs";
+import { canEditPlanning, canSeePreview } from "../lib/feature-access.mjs";
 import { PlotBaseValidationError, normalizeBase } from "./_generated/plot-base.mjs";
 import { diffPlotBase } from "./_generated/planning-log.mjs";
 import { loginsByName } from "./_manejo.js";
@@ -149,7 +149,7 @@ export async function plotBaseHandler(request, response, url) {
       response.setHeader("Allow", "GET, POST");
       return sendError(response, 405, "Método não permitido.");
     }
-    if (user.role !== "admin") return sendError(response, 403, "Apenas administradores podem alterar a base de talhões.");
+    if (!canEditPlanning(user)) return sendError(response, 403, "Apenas administradores e coordenadores de produção podem alterar a base de talhões.");
     const body = await jsonBody(request);
     if (body.action !== "save") return sendError(response, 400, "Ação inválida.");
     if (body.baseRevision === undefined || body.baseRevision === null) return sendError(response, 400, "Versão de referência ausente.");

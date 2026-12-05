@@ -90,7 +90,7 @@ import { PlotPlanView } from "@/components/plot-plan";
 import { AerialProductsView } from "@/components/aerial-products";
 import { InputControlView } from "@/components/input-control";
 import type { PlotModule } from "@/lib/planning-sheets";
-import { canSeePreview } from "@/lib/feature-access.mjs";
+import { canEditPlanning, canSeePreview, isProductionRole, roleLabel, roleLabels, roles } from "@/lib/feature-access.mjs";
 import { importWarnings } from "@/lib/import-parse";
 import {
   emptyDimensionBundle,
@@ -217,7 +217,7 @@ type UserDraft = {
   name: string;
   nucleus: string;
   password: string;
-  role: "admin" | "viewer";
+  role: string;
   username: string;
 };
 type TaskAction = { id: string; note: string; createdAt: string };
@@ -4112,7 +4112,9 @@ export default function Home() {
   // Perfis operacionais nunca podem cair no consolidado por ausência de cadastro.
   // O valor sentinela não existe em nenhuma fonte e, portanto, resulta em visão vazia
   // até que o administrador defina o núcleo do usuário.
-  const isOperator = Boolean(currentUser && currentUser.role !== "admin");
+  // Só o Administrativo (operador) fica preso ao núcleo; coordenador e responsável técnico veem todos.
+  const isOperator = Boolean(currentUser && currentUser.role !== "admin" && !isProductionRole(currentUser.role));
+  const productionNucleus = currentUser && isProductionRole(currentUser.role) ? currentUser.nucleus?.trim() || "" : "";
   // Planejamento de manejo em teste: só aparece para os usuários liberados.
   const canSeeManejo = canSeePreview("manejo", currentUser);
   const canSeeVarieties = canSeePreview("variedades", currentUser);
@@ -4539,14 +4541,16 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, []);
 
+  // Operadores trabalham no próprio núcleo (filtro travado). Coordenador e responsável técnico
+  // abrem as visões no núcleo deles, mas podem trocar o filtro. Acompanhamento permanece geral
+  // para preservar a comparação de materiais entre todos os núcleos.
+  const homeNucleus = isOperator ? operatorNucleus : productionNucleus;
   useEffect(() => {
-    if (!isOperator) return;
-    // Operadores trabalham no próprio núcleo. Acompanhamento permanece geral
-    // para preservar a comparação de materiais entre todos os núcleos.
-    setNucleusFilter(active === "Acompanhamento" ? "Todos" : operatorNucleus);
-    setAlertNucleusFilter(operatorNucleus);
-    setTaskNucleusFilter(operatorNucleus);
-  }, [active, isOperator, operatorNucleus]);
+    if (!homeNucleus) return;
+    setNucleusFilter(active === "Acompanhamento" ? "Todos" : homeNucleus);
+    setAlertNucleusFilter(homeNucleus);
+    setTaskNucleusFilter(homeNucleus);
+  }, [active, homeNucleus]);
 
   const toggleTheme = () =>
     setDark((current) => {
@@ -4660,7 +4664,7 @@ export default function Home() {
       name: user.name,
       nucleus: user.nucleus || "",
       password: "",
-      role: user.role === "admin" ? "admin" : "viewer",
+      role: roles.includes(user.role) ? user.role : "viewer",
       username: user.username,
     });
   }
@@ -17791,9 +17795,7 @@ export default function Home() {
                                 : "bg-slate-100 text-slate-700",
                             )}
                           >
-                            {user.role === "admin"
-                              ? "Administrador"
-                              : "Operador"}
+                            {roleLabel(user.role)}
                           </span>
                         </td>
                         <td className="px-4 py-4 text-xs text-slate-500">
@@ -17905,8 +17907,7 @@ export default function Home() {
                     }
                     value={userDraft.role}
                   >
-                    <option value="viewer">Operador</option>
-                    <option value="admin">Administrador</option>
+                    {roles.map((role) => <option key={role} value={role}>{roleLabels[role as keyof typeof roleLabels]}</option>)}
                   </select>
                 </label>
                 <label className="grid gap-1.5 text-xs font-bold text-slate-600">
@@ -18537,7 +18538,7 @@ export default function Home() {
   // Base de talhões e variedades: editada na aplicação.
   if (active === "Talhões e variedades") {
     content = canSeeVarieties ? (
-      <PlotBaseView isAdmin={currentUser?.role === "admin"} />
+      <PlotBaseView isAdmin={canEditPlanning(currentUser)} />
     ) : (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
     );
@@ -18549,18 +18550,18 @@ export default function Home() {
     content = !canSeePlanningDocs ? (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
     ) : planningDoc === "aereos" ? (
-      <AerialProductsView isAdmin={currentUser?.role === "admin"} registry={aerialRegistry} />
+      <AerialProductsView isAdmin={canEditPlanning(currentUser)} registry={aerialRegistry} />
     ) : planningDoc === "controle" ? (
-      <InputControlView isAdmin={currentUser?.role === "admin"} />
+      <InputControlView isAdmin={canEditPlanning(currentUser)} />
     ) : (
-      <PlotPlanView isAdmin={currentUser?.role === "admin"} key={planningDoc} module={planningDoc} />
+      <PlotPlanView isAdmin={canEditPlanning(currentUser)} key={planningDoc} module={planningDoc} />
     );
   }
 
   // Planejamento de manejo: tela própria, independente do planejamento importado.
   if (active === "Planejamento de manejo") {
     content = canSeeManejo ? (
-      <ManejoDesignView isAdmin={currentUser?.role === "admin"} />
+      <ManejoDesignView isAdmin={canEditPlanning(currentUser)} />
     ) : (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
     );
@@ -19142,8 +19143,9 @@ export default function Home() {
             Usuários e escopo operacional
           </h2>
           <p className="mt-2 text-sm text-emerald-900">
-            Operadores são direcionados para o núcleo definido. O Acompanhamento
-            permanece comparativo e geral.
+            Administrativo (operador) fica restrito ao núcleo definido. Coordenador e
+            responsável técnico veem todos os núcleos, com as visões abrindo no núcleo
+            deles. O Acompanhamento permanece comparativo e geral.
           </p>
         </div>
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_360px]">
@@ -19194,7 +19196,7 @@ export default function Home() {
                               : "bg-slate-100 text-slate-700",
                           )}
                         >
-                          {user.role === "admin" ? "Administrador" : "Operador"}
+                          {roleLabel(user.role)}
                         </span>
                       </td>
                       <td className="px-4 py-4 font-medium text-emerald-800">
@@ -19249,7 +19251,8 @@ export default function Home() {
                   {userDraft.id ? "Editar usuário" : "Novo usuário"}
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Operadores só acessam as análises priorizadas para seu núcleo.
+                  Coordenador edita o planejamento; responsável técnico só acompanha.
+                  Administrativo acessa só o próprio núcleo.
                 </p>
               </div>
               {userDraft.id ? (
@@ -19304,12 +19307,11 @@ export default function Home() {
                   }
                   value={userDraft.role}
                 >
-                  <option value="viewer">Operador</option>
-                  <option value="admin">Administrador</option>
+                  {roles.map((role) => <option key={role} value={role}>{roleLabels[role as keyof typeof roleLabels]}</option>)}
                 </select>
               </label>
               <label className="grid gap-1 text-xs font-bold text-slate-600">
-                Núcleo do operador
+                Núcleo (unidade)
                 <select
                   className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal disabled:bg-slate-50"
                   disabled={userDraft.role === "admin"}
@@ -19528,7 +19530,7 @@ export default function Home() {
         onSignOut={() => void signOut()}
         signingOut={signingOut}
         userName={currentUser?.name || ""}
-        userRole={currentUser?.role === "admin" ? "Administrador" : "Operador"}
+        userRole={roleLabel(currentUser?.role)}
       />
       <div className="lg:pl-[264px]">
         <header className="command-header sticky top-0 z-10 flex min-h-[64px] items-center justify-between gap-3 border-b border-emerald-950/10 bg-[#f8faf6]/95 px-4 py-2.5 lg:min-h-[72px] lg:px-9">

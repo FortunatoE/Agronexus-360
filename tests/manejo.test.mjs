@@ -115,6 +115,25 @@ test("planejamento de manejo em teste: liberado só para o usuário listado", as
   assert.equal(canSeePreview("manejo", null), false);
 });
 
+test("perfis: coordenador edita o planejamento, técnico só acompanha, administrativo não vê", async () => {
+  const { canSeePreview, canEditPlanning, normalizeRole, isProductionRole, roleLabel } = await import("../lib/feature-access.mjs");
+  for (const feature of ["manejo", "variedades", "planejamento"]) {
+    assert.equal(canSeePreview(feature, { name: "A", role: "admin" }), true);
+    assert.equal(canSeePreview(feature, { name: "C", role: "coordenador" }), true);
+    assert.equal(canSeePreview(feature, { name: "T", role: "tecnico" }), true);
+    assert.equal(canSeePreview(feature, { name: "O", role: "viewer" }), false);
+  }
+  assert.equal(canEditPlanning({ role: "admin" }), true);
+  assert.equal(canEditPlanning({ role: "coordenador" }), true);
+  assert.equal(canEditPlanning({ role: "tecnico" }), false);
+  assert.equal(canEditPlanning({ role: "viewer" }), false);
+  assert.equal(canEditPlanning(null), false);
+  assert.equal(normalizeRole("superuser"), "viewer", "papel desconhecido vira administrativo");
+  assert.equal(isProductionRole("tecnico"), true);
+  assert.equal(isProductionRole("viewer"), false);
+  assert.equal(roleLabel("viewer"), "Administrativo (operador)");
+});
+
 test("manejo salvo pela tela é validado e tem os totais recalculados", async () => {
   const { normalizeDesign, designGrid } = await import("../api/_generated/manejo-model.mjs");
   const design = normalizeDesign({

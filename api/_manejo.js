@@ -10,7 +10,7 @@
 //   POST { action: "restore", id, baseRevision }    → desfaz a exclusão (botão Desfazer)
 import { createHash, randomBytes } from "node:crypto";
 import { currentUser, ensureSchema, sendError, sql } from "./_core.js";
-import { canSeePreview } from "../lib/feature-access.mjs";
+import { canEditPlanning, canSeePreview } from "../lib/feature-access.mjs";
 import { ManejoValidationError, normalizeDesign } from "./_generated/manejo-model.mjs";
 import { diffDesign } from "./_generated/planning-log.mjs";
 
@@ -211,7 +211,7 @@ export async function manejoHandler(request, response, url) {
       response.setHeader("Allow", "GET, POST");
       return sendError(response, 405, "Método não permitido.");
     }
-    if (user.role !== "admin") return sendError(response, 403, "Apenas administradores podem alterar o planejamento de manejo.");
+    if (!canEditPlanning(user)) return sendError(response, 403, "Apenas administradores e coordenadores de produção podem alterar o planejamento de manejo.");
     const actor = user.display_name || user.name || user.username;
     const body = await jsonBody(request);
     if (body.action === "save") return response.status(200).json(await saveDesign(body.design, body.baseRevision, actor, user.username));
