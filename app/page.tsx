@@ -1372,6 +1372,23 @@ function formatNumber(value: number) {
     value || 0,
   );
 }
+// Unidade de medida ao lado da quantidade (L, kg…), para não confundir com hectares.
+const unitLabels: Record<string, string> = { KG: "kg", G: "g", ML: "mL", UN: "un", T: "t", SC: "sc", HA: "ha" };
+function unitLabel(unit: string) {
+  return unitLabels[unit] || unit;
+}
+function Qty({ value, unit }: { value: number; unit?: string }) {
+  return (
+    <>
+      {formatNumber(value)}
+      {unit ? <span className="ml-1 text-[11px] font-medium text-slate-400">{unitLabel(unit)}</span> : null}
+    </>
+  );
+}
+function sharedUnit(rows: { unit: string }[]) {
+  const units = [...new Set(rows.map((row) => row.unit).filter(Boolean))];
+  return units.length === 1 ? units[0] : "";
+}
 function formatCurrency(value: number, currency: CommercialCurrency) {
   return currency
     ? new Intl.NumberFormat("pt-BR", {
@@ -6186,8 +6203,10 @@ export default function Home() {
         stockMaterials: [],
         subgroup: row.subgroup,
         transit: 0,
+        unit: row.unit,
         warehouseBalance: 0,
       };
+      if (!current.unit && row.unit) current.unit = row.unit;
       cycles.forEach((cycle) => {
         if (!current.cycles.includes(cycle)) current.cycles.push(cycle);
       });
@@ -11004,6 +11023,7 @@ export default function Home() {
     const XLSX = await loadXlsx();
     const totalsByActive = monitoringGroups.map((group) => ({
       "Princípio ativo": group.active,
+      Unidade: unitLabel(sharedUnit(group.rows)),
       "Qtd. planejada": group.totals.planned,
       Saldo: group.totals.balance,
       Trânsito: group.totals.transit,
@@ -11023,6 +11043,7 @@ export default function Home() {
         Subgrupo: row.subgroup,
         "Material padrão": row.standardMaterial,
         "Material em estoque": row.stockMaterials.join(", "),
+        Unidade: unitLabel(row.unit),
         "Qtd. planejada": row.planned,
         Estoque: row.farmBalance + row.warehouseBalance,
         "Saldo físico sem conversão": conversion?.hasConversion
@@ -11780,13 +11801,13 @@ export default function Home() {
                             {row.stockMaterials.join(", ") || "—"}
                           </td>
                           <td className="px-3 py-3">
-                            {formatNumber(row.planned)}
+                            <Qty unit={row.unit} value={row.planned} />
                           </td>
                           <td className="px-3 py-3">
                             {conversion?.hasConversion ? (
                               <>
                                 <span className="inline-flex rounded-md bg-emerald-100 px-2 py-1 font-bold text-emerald-900">
-                                  {formatNumber(convertedBalance)}
+                                  <Qty unit={row.unit} value={convertedBalance} />
                                 </span>
                                 <span className="mt-1 block text-[11px] text-slate-500">
                                   saldo físico:{" "}
@@ -11794,17 +11815,17 @@ export default function Home() {
                                 </span>
                               </>
                             ) : (
-                              formatNumber(convertedBalance)
+                              <Qty unit={row.unit} value={convertedBalance} />
                             )}
                           </td>
                           <td className="px-3 py-3">
-                            {formatNumber(row.transit)}
+                            <Qty unit={row.unit} value={row.transit} />
                           </td>
                           <td className="px-3 py-3">
-                            {formatNumber(row.applied)}
+                            <Qty unit={row.unit} value={row.applied} />
                           </td>
                           <td className="px-3 py-3 font-semibold text-violet-700">
-                            {formatNumber(toInvoiceForMonitoringRow(row))}
+                            <Qty unit={row.unit} value={toInvoiceForMonitoringRow(row)} />
                           </td>
                           <td
                             className={cn(
@@ -11812,10 +11833,10 @@ export default function Home() {
                               amountToDeliverColor(amountToDeliver(row)),
                             )}
                           >
-                            {formatNumber(amountToDeliver(row))}
+                            <Qty unit={row.unit} value={amountToDeliver(row)} />
                           </td>
                           <td className="px-3 py-3 font-semibold text-emerald-700">
-                            {formatNumber(row.pendingOrder)}
+                            <Qty unit={row.unit} value={row.pendingOrder} />
                           </td>
                         </tr>
                         {expanded === row.id ? (
@@ -11841,19 +11862,19 @@ export default function Home() {
                       Total — {group.active}
                     </td>
                     <td className="px-3 py-3">
-                      {formatNumber(group.totals.planned)}
+                      <Qty unit={sharedUnit(group.rows)} value={group.totals.planned} />
                     </td>
                     <td className="px-3 py-3">
-                      {formatNumber(group.totals.balance)}
+                      <Qty unit={sharedUnit(group.rows)} value={group.totals.balance} />
                     </td>
                     <td className="px-3 py-3">
-                      {formatNumber(group.totals.transit)}
+                      <Qty unit={sharedUnit(group.rows)} value={group.totals.transit} />
                     </td>
                     <td className="px-3 py-3">
-                      {formatNumber(group.totals.applied)}
+                      <Qty unit={sharedUnit(group.rows)} value={group.totals.applied} />
                     </td>
                     <td className="px-3 py-3 font-semibold text-violet-700">
-                      {formatNumber(group.totals.toInvoice)}
+                      <Qty unit={sharedUnit(group.rows)} value={group.totals.toInvoice} />
                     </td>
                     <td
                       className={cn(
@@ -11861,10 +11882,10 @@ export default function Home() {
                         amountToDeliverColor(group.totals.toDeliver),
                       )}
                     >
-                      {formatNumber(group.totals.toDeliver)}
+                      <Qty unit={sharedUnit(group.rows)} value={group.totals.toDeliver} />
                     </td>
                     <td className="px-3 py-3 text-emerald-700">
-                      {formatNumber(group.totals.pendingOrder)}
+                      <Qty unit={sharedUnit(group.rows)} value={group.totals.pendingOrder} />
                     </td>
                   </tr>
                 </Fragment>

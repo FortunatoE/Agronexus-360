@@ -46,10 +46,14 @@ export type ReconciliationRow = {
   stockMaterials: string[];
   subgroup: string;
   transit: number;
+  /** Unidade de medida das quantidades (a do material padrão, ex.: L, KG); vazio se as fontes não informam. */
+  unit: string;
   warehouseBalance: number;
 };
 
-type MutableLedgerRow = Omit<ReconciliationRow, "codes" | "cultures" | "cycles" | "plannedMaterials" | "stockMaterials" | "available" | "shortage"> & {
+type MutableLedgerRow = Omit<ReconciliationRow, "codes" | "cultures" | "cycles" | "plannedMaterials" | "stockMaterials" | "available" | "shortage" | "unit"> & {
+  /** Unidades vistas: as do próprio material padrão valem mais que as de apresentações convertidas. */
+  units: Map<string, number>;
   codes: Set<string>;
   cultures: Set<string>;
   cycles: Set<string>;
@@ -503,6 +507,13 @@ export function standardQuantity(row: OperationalRow, source: ProductSource, pro
   return standardAmount(quantityFor(row, source), product, bundle);
 }
 
+// Unidade de medida do SAP em forma curta e única (LT → L, KGS → KG, PC → UN).
+const unitAliases: Record<string, string> = { L: "L", LT: "L", LTS: "L", LITRO: "L", LITROS: "L", KG: "KG", KGS: "KG", G: "G", GR: "G", ML: "ML", UN: "UN", UND: "UN", UNID: "UN", PC: "UN", PEC: "UN", TO: "T", T: "T", TON: "T", SC: "SC", SACO: "SC", HA: "HA" };
+export function normalizeUnit(value: unknown) {
+  const key = String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z]/g, "");
+  return unitAliases[key] || key.slice(0, 4);
+}
+
 export function buildReconciliation({
   bundle,
   consumptionRows,
@@ -536,6 +547,7 @@ export function buildReconciliation({
       stockMaterials: new Set<string>(),
       subgroup: product.subgroup,
       transit: 0,
+      units: new Map<string, number>(),
       warehouseBalance: 0,
     };
     if (product.active !== "Não conciliado") current.active = product.active;
@@ -547,6 +559,13 @@ export function buildReconciliation({
     entries.set(id, current);
     return current;
   };
+  // Guarda a unidade da linha: peso 10 quando é o próprio material padrão, 1 quando é apresentação convertida.
+  const noteUnit = (target: MutableLedgerRow, row: OperationalRow, product: ResolvedProduct) => {
+    const unit = normalizeUnit(readValue(row, ...sapUnitHeaders));
+    if (!unit) return;
+    const weight = normalizeMaterial(product.rawName) === normalizeMaterial(product.canonicalName) ? 10 : 1;
+    target.units.set(unit, (target.units.get(unit) || 0) + weight);
+  };
 
   planningRows.forEach((row) => {
     const product = productFor(row, "planning", bundle);
@@ -554,6 +573,7 @@ export function buildReconciliation({
     const target = ensure(product, planningNucleusFor(row, bundle, farmToNucleus), cycleFor(row, bundle), cultureFor(row));
     target.planned += standardQuantity(row, "planning", product, bundle);
     target.plannedMaterials.add(product.rawName);
+    noteUnit(target, row, product);
   });
 
   stockRows.forEach((row) => {
@@ -568,6 +588,7 @@ export function buildReconciliation({
     if (location.type === "Fazenda") target.farmBalance += amount;
     else target.warehouseBalance += amount;
     target.stockMaterials.add(product.rawName);
+    noteUnit(target, row, product);
     target.locations.push({ amount, location: location.place, material: product.rawName, type: location.type });
   });
 
@@ -579,6 +600,7 @@ export function buildReconciliation({
     const amount = standardQuantity(row, "transit", product, bundle);
     target.transit += amount;
     target.stockMaterials.add(product.rawName);
+    noteUnit(target, row, product);
     target.locations.push({ amount, location: `Trânsito — ${nucleus}`, material: product.rawName, type: "Trânsito" });
   });
 
@@ -603,13 +625,16 @@ export function buildReconciliation({
     const target = ensure(product, nucleusFor(row, bundle, farmToNucleus));
     target.pendingOrder += amount;
     target.plannedMaterials.add(product.rawName);
+    noteUnit(target, row, product);
   });
 
   return [...entries.values()]
-    .map((entry) => {
+    .map(({ units, ...entry }) => {
       const available = entry.farmBalance + entry.warehouseBalance + entry.transit;
+      const unit = [...units].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
       return {
         ...entry,
+        unit,
         available,
         codes: [...entry.codes],
         cultures: [...entry.cultures].sort(),
