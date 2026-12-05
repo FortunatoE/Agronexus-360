@@ -62,6 +62,15 @@ async function exportCatalog(catalog: AerialCatalog) {
   XLSX.writeFile(book, "produtos-aplicacao-aerea.xlsx");
 }
 
+// Produto cadastrado para sugerir ao digitar o nome: vem do próprio catálogo e da base de Dimensões.
+export type RegisteredProduct = { name: string; active: string; className: string; formulation: string };
+const formulationCodes = new Set(["SC", "EC", "WG", "WDG", "WP", "SL", "SP", "SG", "CS", "ZC", "OD", "EW", "ME", "SE", "FS", "GR", "DC", "OL", "CE", "SA", "PM", "PS", "GD", "DF", "EO", "SU", "TB", "UL", "WS", "LS", "SPS"]);
+// Lê a formulação no nome do material (ex.: "ACTARA 250 WG" → WG).
+export function formulationFromName(name: string) {
+  const tokens = name.toUpperCase().split(/[^A-Z]+/).filter(Boolean).reverse();
+  return tokens.find((token) => formulationCodes.has(token)) || "";
+}
+
 const yesNo = (value: boolean | null | undefined) => (value === true ? "SIM" : value === false ? "NÃO" : "—");
 const byName = (a: AerialProduct, b: AerialProduct) => a.name.localeCompare(b.name, "pt-BR");
 
@@ -138,7 +147,7 @@ function AerialShare({ culture, filters, onFullExcel, products }: { culture: "" 
   );
 }
 
-export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
+export function AerialProductsView({ isAdmin, registry = [] }: { isAdmin: boolean; registry?: RegisteredProduct[] }) {
   const [doc, setDoc] = useState<StoredDoc<AerialCatalog> | null | undefined>(undefined);
   const [draft, setDraft] = useState<StoredDoc<AerialCatalog> | null>(null);
   // Cancelar e trocar de tela perguntam antes de descartar uma edição com alterações.
@@ -215,6 +224,29 @@ export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
+  // Sugestões: produtos do catálogo primeiro (já têm formulação), depois os da base de Dimensões.
+  const suggestions = useMemo(() => {
+    const byKey = new Map<string, RegisteredProduct>();
+    for (const p of doc?.products || []) if (p.name.trim()) byKey.set(plain(p.name.trim()), { name: p.name.trim(), active: p.active, className: p.className, formulation: p.formulation });
+    for (const item of registry) {
+      const key = plain(item.name.trim());
+      if (!key) continue;
+      const known = byKey.get(key);
+      if (!known) byKey.set(key, { ...item, name: item.name.trim(), formulation: item.formulation || formulationFromName(item.name) });
+      else byKey.set(key, { ...known, active: known.active || item.active, className: known.className || item.className });
+    }
+    return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  }, [doc, registry]);
+  // Ao escolher um produto cadastrado, preenche ingrediente ativo, classe e formulação que estiverem vazios.
+  const setName = (p: AerialProduct, name: string) => {
+    const match = suggestions.find((item) => plain(item.name) === plain(name.trim()));
+    setProduct(p.id, {
+      name,
+      ...(match && !p.active ? { active: match.active } : {}),
+      ...(match && !p.className ? { className: match.className.toUpperCase() } : {}),
+      ...(match && !p.formulation ? { formulation: match.formulation.toUpperCase() } : {}),
+    });
+  };
   const setProduct = (id: string, changes: Partial<AerialProduct>) => draft && setDraft({ ...draft, products: draft.products.map((p) => (p.id === id ? { ...p, ...changes } : p)) });
   const addProduct = () => {
     if (!draft) return;
@@ -234,7 +266,7 @@ export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
 
   const productRow = (p: AerialProduct, nested = false) => (
     <tr className={nested ? "bg-slate-50/70" : undefined} key={p.id}>
-      <td className={`px-2 py-1 ${nested ? "pl-6" : ""}`}>{draft ? <input aria-label="Produto" className={cell} onChange={(event) => setProduct(p.id, { name: event.target.value })} placeholder="Nome do produto" value={p.name} /> : <strong className="font-semibold">{p.name}</strong>}</td>
+      <td className={`px-2 py-1 ${nested ? "pl-6" : ""}`}>{draft ? <input aria-label="Produto" className={cell} list="produtos-cadastrados" onChange={(event) => setName(p, event.target.value)} placeholder="Digite e escolha um produto" value={p.name} /> : <strong className="font-semibold">{p.name}</strong>}</td>
       {view === "produto" ? <td className="px-2 py-1 text-xs">{draft ? <input aria-label={`Ingrediente ativo de ${p.name}`} className={cell} list="ativos" onChange={(event) => setProduct(p.id, { active: event.target.value })} value={p.active} /> : p.active || <span className="text-amber-700">sem ingrediente ativo</span>}</td> : null}
       <td className="px-2 py-1 text-xs">{draft ? <input aria-label={`Classe de ${p.name}`} className={cell} list="classes" onChange={(event) => setProduct(p.id, { className: event.target.value.toUpperCase() })} value={p.className} /> : p.className}</td>
       <td className="px-2 py-1 text-xs">{draft ? <input aria-label={`Formulação de ${p.name}`} className={`${cell} w-14`} onChange={(event) => setProduct(p.id, { formulation: event.target.value.toUpperCase() })} value={p.formulation} /> : p.formulation}</td>
@@ -324,6 +356,7 @@ export function AerialProductsView({ isAdmin }: { isAdmin: boolean }) {
       {current ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <datalist id="ativos">{actives.map((item) => <option key={item} value={item} />)}</datalist>
+          <datalist id="produtos-cadastrados">{draft ? suggestions.map((item) => <option key={item.name} value={item.name}>{[item.active, item.className, item.formulation].filter(Boolean).join(" · ")}</option>) : null}</datalist>
           <datalist id="classes">{classes.map((item) => <option key={item} value={item} />)}</datalist>
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex gap-1 pb-0.5" role="tablist" aria-label="Agrupamento">

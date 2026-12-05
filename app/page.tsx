@@ -4701,6 +4701,11 @@ export default function Home() {
     () => mergePremises(bundle, dimensionPremises),
     [bundle, dimensionPremises],
   );
+  // Materiais da base de Dimensões sugeridos ao cadastrar produtos aéreos.
+  const aerialRegistry = useMemo(
+    () => Object.values(dimensions.materials).filter((item) => item.material).map((item) => ({ name: item.material, active: item.principleActive, className: item.merchandiseGroup, formulation: "" })),
+    [dimensions],
+  );
   const pendingOrders = datasets.pedidos;
   // A MB5T representa volume já emitido. A mesma conciliação por pedido,
   // item/material e destino é usada por Logística, Tarefas e indicadores.
@@ -18544,7 +18549,7 @@ export default function Home() {
     content = !canSeePlanningDocs ? (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Esta tela está em teste e ainda não foi liberada para o seu usuário.</section>
     ) : planningDoc === "aereos" ? (
-      <AerialProductsView isAdmin={currentUser?.role === "admin"} />
+      <AerialProductsView isAdmin={currentUser?.role === "admin"} registry={aerialRegistry} />
     ) : planningDoc === "controle" ? (
       <InputControlView isAdmin={currentUser?.role === "admin"} />
     ) : (

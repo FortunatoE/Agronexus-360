@@ -49,6 +49,30 @@ const input = "min-h-9 rounded-lg border border-slate-300 px-2 py-1 text-sm";
 const primaryButton = "inline-flex min-h-9 items-center justify-center rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white disabled:opacity-60 max-sm:min-h-11";
 const secondaryButton = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold disabled:opacity-60 max-sm:min-h-11";
 const primarySmall = "inline-flex min-h-9 items-center rounded-lg bg-emerald-800 px-3 text-sm font-bold text-white disabled:opacity-60 max-sm:min-h-11";
+// Badges das variedades: cor pela tecnologia e área nos talhões do manejo, maior área primeiro.
+const plainText = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+const techTones: [RegExp, string][] = [
+  [/I2X/, "border-violet-200 bg-violet-50 text-violet-900"],
+  [/IPRO/, "border-sky-200 bg-sky-50 text-sky-900"],
+  [/\bCE\b|ENLIST|E3/, "border-amber-200 bg-amber-50 text-amber-900"],
+  [/RR|XTEND/, "border-orange-200 bg-orange-50 text-orange-900"],
+  [/CONV/, "border-slate-300 bg-slate-50 text-slate-800"],
+];
+function techTone(tech: string) {
+  const key = plainText(tech);
+  return techTones.find(([pattern]) => pattern.test(key))?.[1] || "border-emerald-200 bg-emerald-50 text-emerald-900";
+}
+function varietyBadges(varieties: string[], plots: { variety: string; tech: string; area: number }[]) {
+  return varieties
+    .map((name) => {
+      const key = plainText(name).replace(/[^A-Z0-9]/g, "");
+      const matched = plots.filter((plot) => plainText(plot.variety).replace(/[^A-Z0-9]/g, "") === key);
+      const tech = matched.find((plot) => plot.tech)?.tech || techTones.map(([pattern]) => plainText(name).match(pattern)?.[0]).find(Boolean) || "";
+      return { name, tech, area: matched.reduce((sum, plot) => sum + plot.area, 0) };
+    })
+    .sort((a, b) => b.area - a.area || a.name.localeCompare(b.name, "pt-BR"));
+}
+
 const secondarySmall = "inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold disabled:opacity-60 max-sm:min-h-11";
 const smallButton = "min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold max-sm:min-h-11";
 const menuItem = "min-h-9 max-sm:min-h-11";
@@ -720,7 +744,15 @@ function DesignDetail({ busy, coverage, design, focus, group, isAdmin, onDelete,
       {design.varieties.length ? (
         <section className="mt-4">
           <h4 className="text-sm font-semibold">{design.format === "variedade" ? "Variedades que seguem este manejo" : "Variedades nos talhões"}</h4>
-          <p className="mt-1 text-sm text-slate-700">{design.varieties.join(" · ")}</p>
+          <ul className="mt-2 flex flex-wrap gap-2" aria-label="Variedades">
+            {varietyBadges(design.varieties, scopedPlots).map((item) => (
+              <li className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${techTone(item.tech)}`} key={item.name} title={item.tech ? `Tecnologia ${item.tech}` : undefined}>
+                {item.name}
+                {item.tech && !plainText(item.name).includes(plainText(item.tech)) ? <span className="text-xs font-medium opacity-75">{item.tech}</span> : null}
+                {item.area ? <span className="text-xs font-medium opacity-75">· {Math.round(item.area).toLocaleString("pt-BR")} ha</span> : null}
+              </li>
+            ))}
+          </ul>
         </section>
       ) : null}
 

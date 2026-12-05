@@ -90,6 +90,14 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
   // Cancelar e trocar de tela perguntam antes de descartar uma edição com alterações.
   const { confirmDiscard } = useUnsavedEdits(draft, base);
   const [tab, setTab] = useState<Tab>("talhoes");
+  // Tabela de talhões em tela cheia; Esc fecha.
+  const [fullTable, setFullTable] = useState(false);
+  useEffect(() => {
+    if (!fullTable) return;
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setFullTable(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullTable]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -338,7 +346,7 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
           </div>
 
           {tab === "talhoes" ? (
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <section aria-label="Tabela de talhões" className={fullTable ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-white p-4" : "rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"}>
               <div className="flex flex-wrap items-end gap-2">
                 <label className="grid gap-1 text-xs font-semibold">Núcleo<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => { setNucleus(event.target.value); setFarm(""); }} value={nucleus}><option value="">Todos</option>{nuclei.map((item) => <option key={item}>{item}</option>)}</select></label>
                 <label className="grid gap-1 text-xs font-semibold">Fazenda<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" onChange={(event) => setFarm(event.target.value)} value={farm}><option value="">Todas</option>{farms.map((item) => <option key={item}>{item}</option>)}</select></label>
@@ -371,10 +379,13 @@ export function PlotBaseView({ isAdmin }: { isAdmin: boolean }) {
                     {expanded.size ? "Recolher divisões" : "Abrir todas as divisões"}
                   </button>
                 ) : null}
+                <button aria-pressed={fullTable} className="mb-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold" onClick={() => setFullTable(!fullTable)} type="button">
+                  {fullTable ? "Sair da tela cheia (Esc)" : "Expandir tabela"}
+                </button>
                 <span className="ml-auto pb-1.5 text-sm text-slate-600">{groups.length} talhões · {visible.length} registros{divided.length ? ` (${divided.length} divididos)` : ""} · {whole.format(totalArea)} ha</span>
               </div>
               {draft && divided.length ? <p className="mt-2 text-xs text-slate-600">Na linha de um talhão dividido, o que você preencher vale para todas as divisões; “vários” indica valores diferentes entre elas. Para diferenciar, abra as divisões e edite cada uma.</p> : null}
-              <div className="mt-3 max-h-[640px] overflow-auto rounded-xl border border-slate-200">
+              <div className={`mt-3 overflow-auto rounded-xl border border-slate-200 ${fullTable ? "min-h-0 flex-1" : "max-h-[640px]"}`}>
                 <table className="text-xs">
                   <thead className="sticky top-0 z-20 text-[11px] uppercase text-slate-600">
                     <tr>
